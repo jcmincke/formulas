@@ -1,0 +1,30 @@
+from typing import Callable
+
+import pandas as pd
+
+from core import Expr, ExprLit, Lit, ExprBool, Bool, ExprTimeSeries, TimeSeries, ExprCall
+from storage import get_ts
+from sysfcts import sys_fct_registry
+
+
+def eval(e: Expr, storage: Callable[[str], pd.Series], sys_fct_registry):
+
+    match e:
+        case ExprLit() as v:
+            return Lit(v.val)
+        case ExprBool() as v:
+            return Bool(v.val)
+        case ExprTimeSeries() as ts:
+            return TimeSeries(storage(ts.series_id))
+        case ExprCall() as call:
+            args = [eval(e, storage, sys_fct_registry) for e in call.args]
+            kwargs = {n: eval(e, storage, sys_fct_registry) for n,e in call.kwargs.items()}
+            res = sys_fct_registry[call.sys_fun](*args, **kwargs)
+            return res
+
+
+e = ExprCall(args=[ExprLit(val=5), ExprLit(val=8)], sys_fun="+")
+
+r = eval(e, get_ts, sys_fct_registry)
+
+print(r)
