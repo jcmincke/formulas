@@ -12,3 +12,5 @@ async def aget_ts(series_id: str):
     await asyncio.sleep(1)
     print("Got", series_id)
     return pd.Series([1,2], index=[1,2])
+
+

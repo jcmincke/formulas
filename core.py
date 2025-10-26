@@ -41,3 +41,6 @@ class TimeSeries:
 class SysFun(BaseModel):
     name: str
 
+class TimeWindow(BaseModel):
+    min_index: int   # included
+    max_index: int   # excluded
