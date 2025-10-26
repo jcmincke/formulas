@@ -37,6 +37,8 @@ class Bool:
 class TimeSeries:
     ts: pd.Series
 
+Value: TypeAlias = Lit|Bool|TimeSeries
+
 
 class SysFun(BaseModel):
     name: str

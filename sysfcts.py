@@ -1,6 +1,4 @@
-import pandas as pd
-
-from core import Lit, TimeSeries
+from formulas.core import Lit, TimeSeries
 
 sys_fct_registry = {}
 
