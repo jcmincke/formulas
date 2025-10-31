@@ -25,10 +25,58 @@ r = gg(f)
 async def aget_tw_ts(series_id: str, tw: TimeWindow) -> pd.Series:
 
     print("Getting", series_id, tw)
-    await asyncio.sleep(1)
+    await asyncio.sleep(0)
     print("Got", series_id)
     index = list(range(tw.min_index, tw.max_index))
     return pd.Series(data=list(index), index=index)
+
+def start_storage():
+
+    l_q = asyncio.Queue()
+    #r_q = asyncio.Queue()
+
+    async def load(series_id: str, tw: TimeWindow):
+        fut = asyncio.Future()
+        await l_q.put((series_id, tw, fut))
+        return fut
+
+    async def load_loop():
+
+        async def do_load(series_id, tw, fut):
+            ts = await aget_tw_ts(series_id, tw)
+            fut.set_result(TimeSeries(ts))
+
+        loads = []
+        n = 0
+        while True:
+            try:
+                msg = l_q.get_nowait()
+                match msg:
+                    case "poison_pill":
+                        print("Stopping Storage")
+                        return
+                    case _:
+                        print("pushing ", msg)
+                        loads.append(msg)
+            except asyncio.QueueEmpty as e:
+                n = n + 1
+                if n >= 10:
+                    if len(loads) > 0:
+                        print("Execute ", len(loads))
+                        tasks = [do_load(series_id, tw, fut) for series_id, tw, fut in loads]
+                        loads = []
+                        [asyncio.create_task(t) for t in tasks]
+                        n = 0
+                #print("queue empty", n)
+            except Exception as e:
+                raise e
+            finally:
+                await asyncio.sleep(0)
+
+    asyncio.create_task(load_loop())
+
+    return l_q, load
+
 
 
 class RegisteredFunctionP(Protocol):
@@ -53,9 +101,9 @@ def (aeval: Any,
 
 def sysfun(name: str) -> Any:
     def decorator(func: Any) -> Any:
-        async def wrapper(aeval: Any, tw: TimeWindow, *e_args: Expr, **e_kwargs: Expr) -> asyncio.Future[Value]:
-            fut = await aeval(tw, e_args[0])
-            args_ = await asyncio.gather(fut)
+        async def wrapper(l_q: asyncio.Queue, aeval: Any, tw: TimeWindow, *e_args: Expr, **e_kwargs: Expr) -> asyncio.Future[Value]:
+            #fut = await aeval(tw, e_args[0])
+            #args_ = await asyncio.gather(fut)
 
             futs = [await aeval(tw, e) for e in e_args]
             args = await asyncio.gather(*futs)
@@ -81,6 +129,8 @@ def add(x: Value, y: Value) -> Value:
             return TimeSeries(vx.ts + vy.ts)
         case _:
             assert False
+
+
 """
 """
 
@@ -122,9 +172,10 @@ async def add_2(aeval: Any, tw: TimeWindow, ex:Expr, ey:Expr) -> Future[Value]:
 """
 
 @asysfun("shift")
-async def shift_tw(aeval: Any, tw: TimeWindow, e: Expr, e_delta: Expr) -> Future[Value]:
+async def shift_tw(l_q: asyncio.Queue, aeval: Any, tw: TimeWindow, e: Expr, e_delta: Expr) -> Future[Value]:
 
     fut_delta = await aeval(tw, e_delta)
+
     [delta_v] = await asyncio.gather(fut_delta)
 
     match delta_v:
@@ -148,6 +199,20 @@ async def shift_tw(aeval: Any, tw: TimeWindow, e: Expr, e_delta: Expr) -> Future
         case _:
             assert False
 
+
+@asysfun("snd")
+async def snd_sf(l_q: asyncio.Queue, aeval: Any, tw: TimeWindow, e_first: Expr, e_snd: Expr) -> Future[Value]:
+
+    fut_first = await aeval(tw, e_first)
+    _ = await asyncio.gather(fut_first)
+    fut_snd = await aeval(tw, e_snd)
+    [snd] = await asyncio.gather(fut_snd)
+
+    fut = asyncio.Future[Value]()
+    fut.set_result(snd)
+    return fut
+
+
 #class RegisteredFunctionP(Protocol):
 #    def __call__(self, aeval: Any, tw: TimeWindow, *args: Expr) -> Coroutine[Any, Any, Future[Value]]: ...
 
@@ -162,6 +227,7 @@ async def shift_tw(aeval: Any, tw: TimeWindow, e: Expr, e_delta: Expr) -> Future
 
 async def aeval(
         e: Expr,
+        l_q: asyncio.Queue,
         storage: Callable[[str, TimeWindow], pd.Series],
         sys_fct_registry: Dict[str, Any],
         tw: TimeWindow
@@ -181,17 +247,13 @@ async def aeval(
                     fut.set_result(Bool(v.tf))
                     return fut
                 case ExprTimeSeries() as ts:
-                    fut = asyncio.Future[Value]()
-                    async def fetch() -> Future[Value]:
-                        v = await storage(ts.series_id, tw)
-                        fut.set_result(TimeSeries(v))
-                        return fut
-                    asyncio.create_task(fetch())
+                    print("NODE TS", ts)
+                    fut = await storage(ts.series_id, tw)
                     return fut
                 case ExprCall() as call:
                     res_fut = asyncio.Future[Value]()
                     async def compute() -> None:
-                        r = await sys_fct_registry[call.sys_fun](aeval_one, tw, *call.args)
+                        r = await sys_fct_registry[call.sys_fun](l_q, aeval_one, tw, *call.args)
                         res_fut.set_result(r.result())
 
                     asyncio.create_task(compute())
@@ -209,13 +271,14 @@ async def aeval(
         #cache[e_id] = t
         return t
 
-    return await do_aeval(tw, e)
+    fut = await do_aeval(tw, e)
+    return fut
 
 
 
 
 async def run() -> None:
-    e5 = ExprLit(val=5)
+    e5 = ExprLit(val=1)
     print("e5", id(e5))
     e5_2 = ExprLit(val=5)
     print("e5_2", id(e5_2))
@@ -230,18 +293,39 @@ async def run() -> None:
     #e = ExprCall(args=[ExprTimeSeries(series_id="ts 1"), ExprTimeSeries(series_id="ts 2")], sys_fun="+")
 
     e = ExprCall(args=[ExprTimeSeries(series_id="ts 1"), ExprLit(val=10)], sys_fun="shift")
+
     e = ExprCall(args=[e, e], sys_fun="+")
 
-    #e = ExprCall(args=[ExprTimeSeries(series_id="ts 1"), ExprTimeSeries(series_id="ts 2")], sys_fun="+")
+    e = ExprCall(args=[ExprTimeSeries(series_id="ts 187"), ExprTimeSeries(series_id="ts 223")], sys_fun="+")
+    e = ExprCall(args=[e, e], sys_fun="+")
+
     #e = ExprCall(args=[e5, e5_2], sys_fun="+")
+    #e = ExprTimeSeries(series_id="ts 187")
+
+    e = ExprCall(args=[ExprTimeSeries(series_id="ts 1"),
+                       ExprCall(args=[ExprTimeSeries(series_id="ts -1"), ExprLit(val=0)], sys_fun="snd")],
+                 sys_fun="shift")
+
+    e1 = ExprCall(args=[ExprTimeSeries(series_id="ts 2"), e], sys_fun="+")
+    e2 = ExprCall(args=[ExprTimeSeries(series_id="ts 3"), e], sys_fun="+")
+    e3 = ExprCall(args=[ExprTimeSeries(series_id="ts 187"), ExprTimeSeries(series_id="ts 223")], sys_fun="+")
+
+    e4 = ExprCall(args=[e1, e2], sys_fun="+")
+    e = ExprCall(args=[e3, e4], sys_fun="+")
+
+    e = e5
+    for i in range(15):
+        e = ExprCall(args=[e, e], sys_fun="+")
 
 
+    l_q, load_ts = start_storage()
     tw = TimeWindow(min_index=1, max_index=3)
-    fut = await aeval(e, aget_tw_ts, sys_fct_registry, tw)
+    fut = await aeval(e, l_q, load_ts, sys_fct_registry, tw)
     # fut = await asyncio.gather(r)
     print("--------------")
     res = await fut #fut.result()
     print("res", res)
+    await l_q.put("poison_pill")
     #print(res.ts)
     #print(res.ts.index)
 
