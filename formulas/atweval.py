@@ -1,8 +1,11 @@
 
 import asyncio
+import functools
 from asyncio import Future
+from dataclasses import dataclass
 from typing import Callable, Any, Coroutine, Dict, TypeAlias, Protocol, cast
 
+from pydantic import BaseModel
 import pandas as pd
 from mypy_extensions import VarArg
 
@@ -22,10 +25,10 @@ def f(*args:int) -> int:
 
 r = gg(f)
 
-async def aget_tw_ts(series_id: str, tw: TimeWindow) -> pd.Series:
+def aget_tw_ts(series_id: str, tw: TimeWindow) -> pd.Series:
 
     print("Getting", series_id, tw)
-    await asyncio.sleep(0)
+    #await asyncio.sleep(0)
     print("Got", series_id)
     index = list(range(tw.min_index, tw.max_index))
     return pd.Series(data=list(index), index=index)
@@ -55,19 +58,17 @@ def start_storage():
                     case "poison_pill":
                         print("Stopping Storage")
                         return
+                    case "latch":
+                        if len(loads) > 0:
+                            print("Execute ", len(loads))
+                            tasks = [do_load(series_id, tw, fut) for series_id, tw, fut in loads]
+                            loads = []
+                            [asyncio.create_task(t) for t in tasks]
                     case _:
                         print("pushing ", msg)
                         loads.append(msg)
             except asyncio.QueueEmpty as e:
-                n = n + 1
-                if n >= 10:
-                    if len(loads) > 0:
-                        print("Execute ", len(loads))
-                        tasks = [do_load(series_id, tw, fut) for series_id, tw, fut in loads]
-                        loads = []
-                        [asyncio.create_task(t) for t in tasks]
-                        n = 0
-                #print("queue empty", n)
+                pass
             except Exception as e:
                 raise e
             finally:
@@ -77,6 +78,26 @@ def start_storage():
 
     return l_q, load
 
+class Storage:
+    def __init__(self):
+        self.loads = []
+
+    def load(self, series_id: str, tw: TimeWindow):
+        fut = asyncio.Future()
+        self.loads.append((series_id, tw, fut))
+        return fut
+
+    def latch(self):
+
+        async def do_load(series_id, tw, fut):
+            ts = await aget_tw_ts(series_id, tw)
+            fut.set_result(TimeSeries(ts))
+
+        if len(self.loads) > 0:
+            print("Latching  ", len(self.loads))
+            tasks = [do_load(series_id, tw, fut) for series_id, tw, fut in self.loads]
+            self.loads = []
+            [asyncio.create_task(t) for t in tasks]
 
 
 class RegisteredFunctionP(Protocol):
@@ -87,6 +108,14 @@ class RegisteredFunctionP(Protocol):
 
 
 sys_fct_registry: Dict[str, RegisteredFunctionP] = {}
+
+
+@dataclass
+class CPS:
+    k: Callable[[], "Ret"]
+
+Ret: TypeAlias = Value | CPS
+
 
 
 """
@@ -101,16 +130,30 @@ def (aeval: Any,
 
 def sysfun(name: str) -> Any:
     def decorator(func: Any) -> Any:
-        async def wrapper(l_q: asyncio.Queue, aeval: Any, tw: TimeWindow, *e_args: Expr, **e_kwargs: Expr) -> asyncio.Future[Value]:
-            #fut = await aeval(tw, e_args[0])
-            #args_ = await asyncio.gather(fut)
+        def wrapper(k, aeval: Any, tw: TimeWindow, *e_args: Expr, **e_kwargs: Expr) -> asyncio.Future[Value]:
 
-            futs = [await aeval(tw, e) for e in e_args]
-            args = await asyncio.gather(*futs)
-            res = func(*args)
-            res_fut = asyncio.Future[Value]()
-            res_fut.set_result(res)
-            return res_fut
+            def k1(func, e_args):
+                match e_args:
+                    case []:
+                        return k(func())
+                    case [h, *t]:
+                        def k2(x):
+                            return k1(functools.partial(func, x), t)
+
+                        return aeval(k2, tw, h)
+
+            return k1(func, e_args)
+            """
+            futs = [aeval(tw, e) for e in e_args]
+                def k():
+                    args = [fut() for fut in futs]
+                    res = func(*args)
+                    return res
+                return k
+            """
+            #res_fut = asyncio.Future[Value]()
+            #res_fut.set_result(res)
+            #return res_fut
         sys_fct_registry[name] = wrapper
         return wrapper
     return decorator
@@ -144,60 +187,51 @@ def asysfun(name: str) -> Any:
     return decorator
 
 
+async def eval_fut_or_cps(fut_or_cps):
 
-"""
-@rf
-async def add_2(aeval: Any, tw: TimeWindow, ex:Expr, ey:Expr) -> Future[Value]:
-
-    fut_ex = await aeval(tw, ex)
-    fut_ey = await aeval(tw, ey)
-    #await asyncio.create_task([fut_ey, fut_ey])
-    x, y = await asyncio.gather(fut_ex, fut_ey)
-
-    res_future = asyncio.Future[Value]()
-    match (x, y):
-        case (Lit() as vx, Lit() as vy):
-            res_future.set_result(Lit(vx.val + vy.val))
-        case (Lit() as vx, TimeSeries() as vy):
-            res_future.set_result(TimeSeries(vx.val + vy.ts))
-        case (TimeSeries() as vx, Lit() as vy):
-            res_future.set_result(TimeSeries(vy.val + vx.ts))
-        case (TimeSeries() as vx, TimeSeries() as vy):
-            res_future.set_result(TimeSeries(vx.ts + vy.ts))
+    match fut_or_cps:
+        case asyncio.Future() as fut:
+            r = await fut
+            return r
+        case CPS() as cps:
+            r = await(cps.k())
+            return r
         case _:
             assert False
-    return res_future
 
-#sys_fct_registry["+"] = add_2
-"""
 
 @asysfun("shift")
-async def shift_tw(l_q: asyncio.Queue, aeval: Any, tw: TimeWindow, e: Expr, e_delta: Expr) -> Future[Value]:
+async def shift_tw(storage: Storage, aeval: Any, tw: TimeWindow, e: Expr, e_delta: Expr) -> Future[Value]:
 
-    fut_delta = await aeval(tw, e_delta)
+    fut_or_cps = aeval(tw, e_delta)
+    print("trigger loading")
 
-    [delta_v] = await asyncio.gather(fut_delta)
+    def k():
+        delta_v = fut_or_cps() # await eval_fut_or_cps(fut_or_cps)
 
-    match delta_v:
-        case Lit() as lit:
-            delta = lit.val
+        match delta_v:
+            case Lit() as lit:
+                delta = lit.val
 
-            n_tw = TimeWindow(min_index=int(tw.min_index-delta),
-                              max_index=int(tw.max_index-delta))
+                n_tw = TimeWindow(min_index=int(tw.min_index-delta),
+                                  max_index=int(tw.max_index-delta))
 
-            fut = await aeval(n_tw, e)
-            [x] = await asyncio.gather(fut)
+                fut = aeval(n_tw, e)
+                #[x] = await asyncio.gather(fut)
+                x = fut()
+                match x:
+                    case TimeSeries() as ts:
+                        s = TimeSeries(pd.Series(data=ts.ts.values, index=range(tw.min_index, tw.max_index)))
+                        return s
+                        #fut = asyncio.Future[Value]()
+                        #fut.set_result(s)
+                        #return fut
+                    case _:
+                        assert False
+            case _:
+                assert False
 
-            match x:
-                case TimeSeries() as ts:
-                    s = TimeSeries(pd.Series(data=ts.ts.values, index=range(tw.min_index, tw.max_index)))
-                    fut = asyncio.Future[Value]()
-                    fut.set_result(s)
-                    return fut
-                case _:
-                    assert False
-        case _:
-            assert False
+        return k
 
 
 @asysfun("snd")
@@ -225,55 +259,76 @@ async def snd_sf(l_q: asyncio.Queue, aeval: Any, tw: TimeWindow, e_first: Expr, 
 
 
 
-async def aeval(
+
+def aeval(
+        k,
         e: Expr,
-        l_q: asyncio.Queue,
-        storage: Callable[[str, TimeWindow], pd.Series],
+        #l_q: asyncio.Queue,
+        storage: Storage,
         sys_fct_registry: Dict[str, Any],
         tw: TimeWindow
         ) -> Future[Value]:
-    #cache = {}
 
-    async def do_aeval(tw: TimeWindow, e: Expr) -> Future[Value]:
-
-        async def aeval_one(tw: TimeWindow, e: Expr) -> Future[Value]:
+    def aeval_one(k, tw: TimeWindow, e: Expr) -> Future[Value]:
             match e:
                 case ExprLit() as v:
-                    fut = asyncio.Future[Value]()
-                    fut.set_result(Lit(v.val))
-                    return fut
+                    return k(Lit(v.val))
+                    #fut = asyncio.Future[Value]()
+                    #fut.set_result(Lit(v.val))
+                    #return fut
                 case ExprBool() as v:
-                    fut = asyncio.Future[Value]()
-                    fut.set_result(Bool(v.tf))
-                    return fut
+                    return k(Bool(v.tf))
+                    #fut = asyncio.Future[Value]()
+                    #fut.set_result(Bool(v.tf))
+                    #return fut
                 case ExprTimeSeries() as ts:
                     print("NODE TS", ts)
-                    fut = await storage(ts.series_id, tw)
-                    return fut
+                    return k(aget_tw_ts(ts.series_id, tw))
+                    #fut = storage.load(ts.series_id, tw)
+                    #return fut
                 case ExprCall() as call:
-                    res_fut = asyncio.Future[Value]()
-                    async def compute() -> None:
-                        r = await sys_fct_registry[call.sys_fun](l_q, aeval_one, tw, *call.args)
-                        res_fut.set_result(r.result())
-
-                    asyncio.create_task(compute())
-                    return res_fut
+                    k_or_cps = sys_fct_registry[call.sys_fun](k, aeval_one, tw, *call.args)
+                    return k_or_cps
+                    """
+                    match k_or_cps:
+                        case CPS() as cps:
+                            return cps
+                        case Callable() as k:
+                            res_fut = asyncio.Future[Value]()
+                            async def compute() -> None:
+                                # can we skip that compute and just return fut?
+                                # so far so good, we'll see
+                                r = await fut
+                                res_fut.set_result(r)
+                            asyncio.create_task(compute())
+                            return res_fut
+                        case x:
+                            assert False
+                    """
                 case x:
                     assert False
-        """
-        e_id = id(e)
-        if e_id in cache:
-            return cache[e_id]
 
-        print("Eval ", e_id)
-        """
-        t = await aeval_one(tw, e)
-        #cache[e_id] = t
-        return t
+    fut_or_cps = aeval_one(k, tw, e)
+    return fut_or_cps
+    """
+    while True:
+        match fut_or_cps:
+            case CPS() as cps:
+                #storage.latch()
+                #fut_or_cps = await cps.k()
 
-    fut = await do_aeval(tw, e)
-    return fut
-
+            case Value() as v:
+                #storage.latch()
+                return v
+            case _:
+                assert False
+    """
+"""        
+            case k if callable(k):
+                await l_q.put("latch")
+                fut = await k()
+                return fut
+"""
 
 
 
@@ -317,17 +372,78 @@ async def run() -> None:
     for i in range(15):
         e = ExprCall(args=[e, e], sys_fun="+")
 
+    e = ExprCall(args=[e5, e5_2], sys_fun="+")
+    e = ExprCall(args=[ExprTimeSeries(series_id="ts 187"), ExprTimeSeries(series_id="ts 223")], sys_fun="+")
+    #e = ExprTimeSeries(series_id="ts 187")
+    e =e5
+    e = ExprCall(args=[e, e], sys_fun="+")
+    #e = ExprCall(args=[ExprTimeSeries(series_id="ts -1"), ExprLit(val=0)], sys_fun="snd")
 
-    l_q, load_ts = start_storage()
+    #l_q, load_ts = start_storage()
+    storage = Storage()
     tw = TimeWindow(min_index=1, max_index=3)
-    fut = await aeval(e, l_q, load_ts, sys_fct_registry, tw)
+
+    def k(x):
+        print("Reached final k", x)
+        return x
+
+    fut = aeval(k, e, storage, sys_fct_registry, tw)
     # fut = await asyncio.gather(r)
     print("--------------")
-    res = await fut #fut.result()
+    res = fut #fut.result()
     print("res", res)
-    await l_q.put("poison_pill")
+    #await l_q.put("poison_pill")
     #print(res.ts)
     #print(res.ts.index)
 
 
 asyncio.run(run())
+
+
+
+
+
+"""
+@rf
+async def add_2(aeval: Any, tw: TimeWindow, ex:Expr, ey:Expr) -> Future[Value]:
+
+    fut_ex = await aeval(tw, ex)
+    fut_ey = await aeval(tw, ey)
+    #await asyncio.create_task([fut_ey, fut_ey])
+    x, y = await asyncio.gather(fut_ex, fut_ey)
+
+    res_future = asyncio.Future[Value]()
+    match (x, y):
+        case (Lit() as vx, Lit() as vy):
+            res_future.set_result(Lit(vx.val + vy.val))
+        case (Lit() as vx, TimeSeries() as vy):
+            res_future.set_result(TimeSeries(vx.val + vy.ts))
+        case (TimeSeries() as vx, Lit() as vy):
+            res_future.set_result(TimeSeries(vy.val + vx.ts))
+        case (TimeSeries() as vx, TimeSeries() as vy):
+            res_future.set_result(TimeSeries(vx.ts + vy.ts))
+        case _:
+            assert False
+    return res_future
+
+#sys_fct_registry["+"] = add_2
+"""
+
+"""
+def k(func, e_args):
+    match e_args:
+        case []:
+            func()
+        case [h, *t]:
+            v = aeval(tw, h)
+            match v:
+                case Value():
+                    g = lambda: k(functools.partial(func, v), t)
+                    return CPS(k=g)
+                case CPS() as cps:
+                    def g():
+                        v = cps.k()
+                        return k(functools.partial(func, v), t)
+                    return CPS(k=g)
+return k(func, e_args)
+"""
