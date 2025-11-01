@@ -158,8 +158,31 @@ def sysfun(name: str) -> Any:
         return wrapper
     return decorator
 
+
+def cps_sysfun(name: str) -> Any:
+    def decorator(func: Any) -> Any:
+        def wrapper(k, aeval: Any, tw: TimeWindow, *e_args: Expr, **e_kwargs: Expr) -> asyncio.Future[Value]:
+
+            def k1(func, e_args):
+                match e_args:
+                    case []:
+                        return k(func())
+                    case [h, *t]:
+                        def ct():
+                            def k2(x):
+                                return k1(functools.partial(func, x), t)
+
+                            return aeval(k2, tw, h)
+                        return CPS(k=ct)
+
+            return k1(func, e_args)
+
+        sys_fct_registry[name] = wrapper
+        return wrapper
+    return decorator
+
 #reveal_type(sysfun)
-@sysfun(name="+")
+@cps_sysfun(name="+")
 def add(x: Value, y: Value) -> Value:
     match (x, y):
         case (Lit() as vx, Lit() as vy):
@@ -388,10 +411,18 @@ async def run() -> None:
         return x
 
     fut = aeval(k, e, storage, sys_fct_registry, tw)
+    while True:
+        match fut:
+            case CPS() as cps:
+                fut = cps.k()
+            case x:
+                print("--------------")
+                print("res=", x)
+                break
     # fut = await asyncio.gather(r)
-    print("--------------")
-    res = fut #fut.result()
-    print("res", res)
+    #print("--------------")
+    #res = fut #fut.result()
+    #print("res", res)
     #await l_q.put("poison_pill")
     #print(res.ts)
     #print(res.ts.index)
