@@ -25,10 +25,10 @@ def f(*args:int) -> int:
 
 r = gg(f)
 
-def aget_tw_ts(series_id: str, tw: TimeWindow) -> pd.Series:
+async def aget_tw_ts(series_id: str, tw: TimeWindow) -> pd.Series:
 
     print("Getting", series_id, tw)
-    #await asyncio.sleep(0)
+    await asyncio.sleep(2)
     print("Got", series_id)
     index = list(range(tw.min_index, tw.max_index))
     return pd.Series(data=list(index), index=index)
@@ -135,10 +135,11 @@ def sysfun(name: str) -> Any:
             def k1(func, e_args):
                 match e_args:
                     case []:
-                        return k(func())
+                        return k(to_async(func()))
                     case [h, *t]:
-                        def k2(x):
-                            return k1(functools.partial(func, x), t)
+                        async def k2(x):
+                            y = await x
+                            return k1(functools.partial(func, y), t)
 
                         return aeval(k2, tw, h)
 
@@ -161,21 +162,21 @@ def sysfun(name: str) -> Any:
 
 def cps_sysfun(name: str) -> Any:
     def decorator(func: Any) -> Any:
-        def wrapper(k, aeval: Any, tw: TimeWindow, *e_args: Expr, **e_kwargs: Expr) -> asyncio.Future[Value]:
+        async def wrapper(k, aeval: Any, tw: TimeWindow, *e_args: Expr, **e_kwargs: Expr) -> asyncio.Future[Value]:
 
-            def k1(func, e_args):
+            async def k1(func, e_args):
                 match e_args:
                     case []:
-                        return k(func())
+                        return await k(func())
                     case [h, *t]:
-                        def ct():
-                            def k2(x):
-                                return k1(functools.partial(func, x), t)
+                        async def ct():
+                            async def k2(x):
+                                return await k1(functools.partial(func, x), t)
 
-                            return aeval(k2, tw, h)
+                            return await aeval(k2, tw, h)
                         return CPS(k=ct)
 
-            return k1(func, e_args)
+            return await k1(func, e_args)
 
         sys_fct_registry[name] = wrapper
         return wrapper
@@ -183,7 +184,9 @@ def cps_sysfun(name: str) -> Any:
 
 #reveal_type(sysfun)
 @cps_sysfun(name="+")
-def add(x: Value, y: Value) -> Value:
+async def add(x: Value, y: Value) -> Value:
+    x = await x
+    y = await y
     match (x, y):
         case (Lit() as vx, Lit() as vy):
             return Lit(vx.val + vy.val)
@@ -196,6 +199,13 @@ def add(x: Value, y: Value) -> Value:
         case _:
             assert False
 
+
+
+@cps_sysfun(name="snd")
+async def add(x: Value, y: Value) -> Value:
+    x = await x
+    y = await y
+    return y
 
 """
 """
@@ -224,13 +234,20 @@ async def eval_fut_or_cps(fut_or_cps):
 
 
 @asysfun("shift")
-async def shift_tw(storage: Storage, aeval: Any, tw: TimeWindow, e: Expr, e_delta: Expr) -> Future[Value]:
+async def shift_tw(k, aeval: Any, tw: TimeWindow, e: Expr, e_delta: Expr) -> Future[Value]:
 
-    fut_or_cps = aeval(tw, e_delta)
-    print("trigger loading")
+    """
+                        def ct():
+                            def k2(x):
+                                return k1(functools.partial(func, x), t)
 
-    def k():
-        delta_v = fut_or_cps() # await eval_fut_or_cps(fut_or_cps)
+                            return aeval(k2, tw, h)
+                        return CPS(k=ct)
+    """
+
+
+    async def k11(fut_delta):
+        delta_v = await fut_delta # await eval_fut_or_cps(fut_or_cps)
 
         match delta_v:
             case Lit() as lit:
@@ -238,26 +255,29 @@ async def shift_tw(storage: Storage, aeval: Any, tw: TimeWindow, e: Expr, e_delt
 
                 n_tw = TimeWindow(min_index=int(tw.min_index-delta),
                                   max_index=int(tw.max_index-delta))
+                async def ct():
+                    async def k2(fut_s):
+                        s = await fut_s
+                        match s:
+                            case TimeSeries() as ts:
+                                s = TimeSeries(pd.Series(data=ts.ts.values, index=range(tw.min_index, tw.max_index)))
+                                return await k(to_async(s))
+                            case _:
+                                assert False
 
-                fut = aeval(n_tw, e)
-                #[x] = await asyncio.gather(fut)
-                x = fut()
-                match x:
-                    case TimeSeries() as ts:
-                        s = TimeSeries(pd.Series(data=ts.ts.values, index=range(tw.min_index, tw.max_index)))
-                        return s
-                        #fut = asyncio.Future[Value]()
-                        #fut.set_result(s)
-                        #return fut
-                    case _:
-                        assert False
+                    return await aeval(k2, n_tw, e)
+
+                return CPS(k=ct)
             case _:
                 assert False
 
-        return k
+    x = await aeval(k11, tw, e_delta)
 
+    return x
 
-@asysfun("snd")
+#reveal_type(shift_tw)
+
+#@asysfun("snd")
 async def snd_sf(l_q: asyncio.Queue, aeval: Any, tw: TimeWindow, e_first: Expr, e_snd: Expr) -> Future[Value]:
 
     fut_first = await aeval(tw, e_first)
@@ -279,11 +299,14 @@ async def snd_sf(l_q: asyncio.Queue, aeval: Any, tw: TimeWindow, e_first: Expr, 
 #reveal_type(shift_tw)
 #sys_fct_registry["shift"] = shift_tw
 
+# todo simlify
+def to_async(v):
+    async def f():
+        return v
+    return f()
 
 
-
-
-def aeval(
+async def aeval(
         k,
         e: Expr,
         #l_q: asyncio.Queue,
@@ -292,25 +315,25 @@ def aeval(
         tw: TimeWindow
         ) -> Future[Value]:
 
-    def aeval_one(k, tw: TimeWindow, e: Expr) -> Future[Value]:
+    async def aeval_one(k, tw: TimeWindow, e: Expr) -> Future[Value]:
             match e:
                 case ExprLit() as v:
-                    return k(Lit(v.val))
+                    return await k(to_async(Lit(v.val)))
                     #fut = asyncio.Future[Value]()
                     #fut.set_result(Lit(v.val))
                     #return fut
                 case ExprBool() as v:
-                    return k(Bool(v.tf))
+                    return k(to_async(Bool(v.tf)))
                     #fut = asyncio.Future[Value]()
                     #fut.set_result(Bool(v.tf))
                     #return fut
                 case ExprTimeSeries() as ts:
                     print("NODE TS", ts)
-                    return k(aget_tw_ts(ts.series_id, tw))
+                    return await k(to_async(TimeSeries(await aget_tw_ts(ts.series_id, tw))))
                     #fut = storage.load(ts.series_id, tw)
                     #return fut
                 case ExprCall() as call:
-                    k_or_cps = sys_fct_registry[call.sys_fun](k, aeval_one, tw, *call.args)
+                    k_or_cps = await sys_fct_registry[call.sys_fun](k, aeval_one, tw, *call.args)
                     return k_or_cps
                     """
                     match k_or_cps:
@@ -331,7 +354,7 @@ def aeval(
                 case x:
                     assert False
 
-    fut_or_cps = aeval_one(k, tw, e)
+    fut_or_cps = await aeval_one(k, tw, e)
     return fut_or_cps
     """
     while True:
@@ -396,11 +419,25 @@ async def run() -> None:
         e = ExprCall(args=[e, e], sys_fun="+")
 
     e = ExprCall(args=[e5, e5_2], sys_fun="+")
-    e = ExprCall(args=[ExprTimeSeries(series_id="ts 187"), ExprTimeSeries(series_id="ts 223")], sys_fun="+")
     #e = ExprTimeSeries(series_id="ts 187")
-    e =e5
+    e = e5
     e = ExprCall(args=[e, e], sys_fun="+")
     #e = ExprCall(args=[ExprTimeSeries(series_id="ts -1"), ExprLit(val=0)], sys_fun="snd")
+    e = ExprCall(args=[ExprTimeSeries(series_id="ts 187"), ExprTimeSeries(series_id="ts 223")], sys_fun="+")
+
+    e = ExprCall(args=[ExprTimeSeries(series_id="ts 1"), ExprLit(val=10)], sys_fun="shift")
+
+    e = ExprCall(args=[ExprTimeSeries(series_id="ts 1"),
+                       ExprCall(args=[ExprTimeSeries(series_id="ts -1"), ExprLit(val=0)], sys_fun="snd")],
+                 sys_fun="shift")
+
+    e = ExprCall(args=[ExprTimeSeries(series_id="ts 1"), ExprLit(val=0)],
+                 sys_fun="shift")
+
+    e = ExprCall(args=[ExprTimeSeries(series_id="ts 2"), e], sys_fun="+")
+
+
+    #e = ExprTimeSeries(series_id="ts 1")
 
     #l_q, load_ts = start_storage()
     storage = Storage()
@@ -410,14 +447,17 @@ async def run() -> None:
         print("Reached final k", x)
         return x
 
-    fut = aeval(k, e, storage, sys_fct_registry, tw)
+    fut = (await aeval(k, e, storage, sys_fct_registry, tw))
     while True:
         match fut:
             case CPS() as cps:
-                fut = cps.k()
+                fut = await cps.k()
             case x:
                 print("--------------")
-                print("res=", x)
+                res = x
+                print("res=", res)
+                #res2 = await res
+                #print("res2=", res2)
                 break
     # fut = await asyncio.gather(r)
     #print("--------------")
