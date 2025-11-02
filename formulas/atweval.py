@@ -251,8 +251,8 @@ def shift_tw(k, aeval: Any, tw: TimeWindow, e: Expr, e_delta: Expr) -> Future[Va
     """
 
 
-    def k11(delta_v):
-
+    async def k11(delta_v_fut):
+        delta_v = await delta_v_fut
         match delta_v:
             case Lit() as lit:
                 delta = lit.val
@@ -277,7 +277,7 @@ def shift_tw(k, aeval: Any, tw: TimeWindow, e: Expr, e_delta: Expr) -> Future[Va
     def kk(x):
         return x
     v = aeval(kk, tw, e_delta)
-    return CPS(v=v, k=k11)
+    return CPS(v=v, k=k11(v))
 
 
 #reveal_type(shift_tw)
@@ -306,7 +306,7 @@ async def snd_sf(l_q: asyncio.Queue, aeval: Any, tw: TimeWindow, e_first: Expr, 
 
 
 
-def aeval(
+async def aeval(
         k,
         e: Expr,
         storage: Storage,
@@ -336,7 +336,20 @@ def aeval(
                 case x:
                     assert False
 
-    fut_or_cps = aeval_one(k, tw, e)
+    fut = aeval_one(k, tw, e)
+
+    while True:
+        match fut:
+            case CPS() as cps:
+                storage.latch()
+                #v = await cps.v
+                fut = await cps.k  #(cps.v)
+            case x:
+                print("--------------")
+                storage.latch()
+                res = await x
+                return res
+
     return fut_or_cps
     """
     while True:
@@ -458,13 +471,15 @@ async def run() -> None:
         print("Reached final Y=", y)
         return y
 
-    fut = (aeval(k, e, storage, sys_fct_registry, tw))
+    res = await (aeval(k, e, storage, sys_fct_registry, tw))
+    print("res=", res)
+    """
     while True:
         match fut:
             case CPS() as cps:
                 storage.latch()
-                v = await cps.v
-                fut = cps.k(v)
+                #v = await cps.v
+                fut = await cps.k  #(cps.v)
             case x:
                 print("--------------")
                 storage.latch()
@@ -473,6 +488,7 @@ async def run() -> None:
                 #res2 = await res
                 #print("res2=", res2)
                 break
+    """
     # fut = await asyncio.gather(r)
     #print("--------------")
     #res = fut #fut.result()
