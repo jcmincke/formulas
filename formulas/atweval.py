@@ -50,7 +50,9 @@ class Storage:
 
 @dataclass
 class CPS:
-    k: Awaitable["Result"]
+    av: Awaitable[Value]
+    k: Callable[[Value], "Result"]
+    latch: bool
 
 Result: TypeAlias = Awaitable[Value] | CPS
 
@@ -69,8 +71,7 @@ sys_fct_registry: Dict[str, RegisteredFunctionP] = {}
 
 def sysfun(name: str) -> Any:
     def decorator(func: Any) -> Any:
-        def wrapper(storage: Storage,
-                    k: Callable[[Awaitable[Value]], Result],
+        def wrapper(k: Callable[[Awaitable[Value]], Result],
                     aeval: Callable[[Callable[[Awaitable[Value]], Result], TimeWindow, Expr], Result],
                     tw: TimeWindow,
                     *e_args: Expr,
@@ -94,32 +95,39 @@ def sysfun(name: str) -> Any:
         return wrapper
     return decorator
 
-"""
 def cps_sysfun(name: str) -> Any:
     def decorator(func: Any) -> Any:
-        async def wrapper(k, aeval: Any, tw: TimeWindow, *e_args: Expr, **e_kwargs: Expr) -> asyncio.Future[Value]:
+        def wrapper(k, aeval: Any, tw: TimeWindow, *e_args: Expr, **e_kwargs: Expr) -> asyncio.Future[Value]:
 
-            async def k1(func, e_args):
+            def k1(func, e_args):
                 match e_args:
                     case []:
-                        return await k(func())
+                        ax = func()
+                        return CPS(av=ax, k=k, latch=False)
                     case [h, *t]:
-                        async def ct():
-                            async def k2(x):
-                                return await k1(functools.partial(func, x), t)
+                        def k2(ax):
+                            #x = await ax
+                            return k1(functools.partial(func, ax), t)
 
-                            return await aeval(k2, tw, h)
-                        return CPS(k=ct)
+                        r = aeval(lambda x: x, tw, h)
+                        match r:
+                            case CPS() as cps:
+                                def k22(av):
+                                    return k2(cps.k(av))
+                                return CPS(av=cps.av, k=k22, latch=cps.latch)
+                            case av if inspect.isawaitable(av):
+                                return CPS(av=av, k=k2, latch=False)
 
-            return await k1(func, e_args)
+
+            return k1(func, e_args)
 
         sys_fct_registry[name] = wrapper
         return wrapper
     return decorator
-"""
 
-@sysfun(name="+")
-async def add(ax: Awaitable[Value], ay: Awaitable[Value]) -> Value:
+
+@cps_sysfun(name="+")
+async def add(ax: Value, ay: Value) -> Value:
     x = await ax
     y = await ay
     match (x, y):
@@ -154,6 +162,27 @@ def asysfun(name: str) -> Any:
 
 
 
+@asysfun("force")
+def sys_force(
+        k: Callable[[Awaitable[Value]], Result],
+        aeval: Callable[[Callable[[Awaitable[Value]], Result], TimeWindow, Expr], Result],
+        tw: TimeWindow,
+        e: Expr,
+        ) -> Result:
+
+    r = aeval(lambda x: x, tw, e)
+    match r:
+        case CPS() as cps:
+            def k22(av):
+                return k(cps.k(av))
+
+            return CPS(av=cps.av, k=k22, latch=True)
+        case av if inspect.isawaitable(av):
+            return CPS(av=av, k=k, latch=True)
+
+
+
+
 @asysfun("shift")
 def shift_tw(
         storage: Storage,
@@ -164,8 +193,8 @@ def shift_tw(
         e_delta: Expr
         ) -> Result:
 
-    async def k11(a_delta_v: Awaitable[Value]) -> Result:
-        delta_v = await a_delta_v
+    def k11(delta_v) -> Result:
+
         match delta_v:
             case Lit() as lit:
                 delta = lit.val
@@ -188,28 +217,10 @@ def shift_tw(
                 assert False
 
     r = aeval(lambda x: x, tw, e_delta)
-    match r:
-        case CPS() as cps:
-            async def k22():
-                r = await cps.k
-        case av if inspect.isawaitable(av):
-            return CPS(k=k11(av))
-        case _:
-            assert False
-
-    while True:
-        match r:
-            case CPS() as cps:
-                async def k22():
-                    r = await cps.k
-            case av if inspect.isawaitable(av):
-                return CPS(k=k11(av))
-            case _:
-                assert False
+    return r
 
 
-
-async def aeval(
+def aeval(
         k: Callable[[Awaitable[Value]], Result],
         e: Expr,
         storage: Storage,
@@ -220,6 +231,7 @@ async def aeval(
     def aeval_one(k: Callable[[Awaitable[Value]], Result], tw: TimeWindow, e: Expr) -> Result:
             match e:
                 case ExprLit() as v:
+                    print("Leaf = ", v.val)
                     return k(to_async(Lit(v.val)))
                 case ExprBool() as v:
                     return k(to_async(Bool(v.tf)))
@@ -227,22 +239,35 @@ async def aeval(
                     fut = storage.load(ts.series_id, tw)
                     return k(fut)
                 case ExprCall() as call:
-                    k_or_cps = sys_fct_registry[call.sys_fun](storage, k, aeval_one, tw, *call.args)
+                    k_or_cps = sys_fct_registry[call.sys_fun](k, aeval_one, tw, *call.args)
                     return k_or_cps
                 case _:
                     assert False
 
     fut = aeval_one(k, tw, e)
+    return fut
 
+
+def force(e):
+    return ExprCall(args=[e], sys_fun="force")
+
+
+async def execute(e):
+    storage = Storage()
+    tw = TimeWindow(min_index=1, max_index=3)
+
+    fut = (aeval(lambda x: x, e, storage, sys_fct_registry, tw))
     while True:
         match fut:
             case CPS() as cps:
-                storage.latch()
-                fut = await cps.k
+                if cps.latch:
+                    storage.latch()
+                fut = cps.k(cps.av)
             case x:
                 storage.latch()
                 res = await x
                 return res
+
 
 
 async def run() -> None:
@@ -341,24 +366,37 @@ async def run() -> None:
                         e2],
                   sys_fun="shift")
 
-    e = e3
+    e = ExprCall(args=[force(ExprLit(val=1)), ExprLit(val=2)], sys_fun="+")
+    #e = ExprCall(args=[ExprTimeSeries(series_id="ts 1"), ExprTimeSeries(series_id="ts 2")], sys_fun="+")
+
     #e = e1_ts
 
     #l_q, load_ts = start_storage()
     storage = Storage()
     tw = TimeWindow(min_index=1, max_index=3)
 
-    async def k(x):
-        print("Reached final k", x)
-        y = await x
-        print("Reached final Y=", y)
+    def k(x):
+        #print("Reached final k", x)
+        y =  x
+        #print("Reached final Y=", y)
         return y
 
-    res = await (aeval(k, e, storage, sys_fct_registry, tw))
-    print("res=", res)
+    fut = (aeval(k, e, storage, sys_fct_registry, tw))
+    while True:
+        match fut:
+            case CPS() as cps:
+                if cps.latch:
+                    storage.latch()
+                #v = await cps.av
+                fut = cps.k(cps.av)
+            case x:
+                storage.latch()
+                res = await x
+                print("res=", res)
+                return res
 
 
-asyncio.run(run())
+#asyncio.run(run())
 '''
 
 '''

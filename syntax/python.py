@@ -4,14 +4,36 @@ from dataclasses import dataclass, field
 from typing import Sequence, Dict, TypeAlias, Protocol
 
 from aeval import aeval
+from formulas.atweval import execute
 from storage import aget_ts
 from sysfcts import sys_fct_registry
 from formulas import core as c
 
+"""
+match 6.8:
+    case int()|float() as x:
+        print("num", x)
+"""
+
+def lift(x):
+    match x:
+        case int() | float() as v:
+            return lit(v)
+        case bool() as v:
+            return bool(v)
+        case e if isinstance(e, Expr):
+            return e
+        case _:
+            assert False
+
 
 class NumProtocol(Protocol):
     def __add__(self, other):
-        return SysFct("+")(self, other)
+        return SysFct("+")(self, lift(other))
+
+    def __radd__(self, other):
+        return SysFct("+")(lift(other), self)
+
 
 @dataclass
 class ExprLit(NumProtocol):
@@ -42,7 +64,8 @@ class ExprCall(NumProtocol):
 
 Expr: TypeAlias = ExprLit|ExprBool|ExprTimeSeries|ExprCall
 
-
+def f(e):
+    return SysFct("force")(e)
 
 def lit(v):
     return ExprLit(val=v)
@@ -64,15 +87,17 @@ def compile(e: Expr):
 
 
 async def run():
-    e_1 = ts("e") + lit(5)
-    e = e_1 + e_1
+    e_1 = 1 + lit(2) + 3 #ts("e")
+    e = e_1 # + e_1 # + (e_1)
 
     c_e = compile(e)
-    r = await aeval(e, aget_ts, sys_fct_registry)
-    fut = await r
+    r = await execute(c_e)
+    #r = await aeval(e, aget_ts, sys_fct_registry)
+    #fut = await r
     # fut = await asyncio.gather(r)
     print("--------------")
-    print(fut.result())
+    #print(fut.result())
+    print(r)
 
 
 asyncio.run(run())
