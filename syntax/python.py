@@ -65,7 +65,7 @@ class ExprCall(NumProtocol):
 Expr: TypeAlias = ExprLit|ExprBool|ExprTimeSeries|ExprCall
 
 def f(e):
-    return SysFct("force")(e)
+    return SysFct("force")(lift(e))
 
 def lit(v):
     return ExprLit(val=v)
@@ -73,6 +73,11 @@ def lit(v):
 def ts(series_id: str):
     return ExprTimeSeries(series_id=series_id)
 
+def shift(e, delta_v):
+    return SysFct("shift")(lift(e), lift(delta_v))
+
+def snd(x, y):
+    return SysFct("snd")(lift(x), lift(y))
 
 def compile(e: Expr):
     match e:
@@ -87,8 +92,14 @@ def compile(e: Expr):
 
 
 async def run():
-    e_1 = 1 + lit(2) + 3 #ts("e")
-    e = e_1 # + e_1 # + (e_1)
+    e_1 = (1) + lit(2) + 8 # + f(3) + 78  #ts("e")
+    #e = e_1  + e_1 # + (e_1)
+
+    #e_1 = ts("1") + ts("2") + ts("3")   #ts("e")
+    #e = f(e_1)  + e_1 # + (e_1)
+
+    e = snd(ts("1"), 8)
+    e = e_1
 
     c_e = compile(e)
     r = await execute(c_e)

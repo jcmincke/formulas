@@ -19,7 +19,7 @@ async def to_async(v: Any) -> Any:
 async def aget_tw_ts(series_id: str, tw: TimeWindow) -> pd.Series:
 
     print("Getting", series_id, tw)
-    await asyncio.sleep(0.3)
+    await asyncio.sleep(1)
     print("Got", series_id)
     index = list(range(tw.min_index, tw.max_index))
     return pd.Series(data=list(index), index=index)
@@ -40,8 +40,8 @@ class Storage:
             ts = await aget_tw_ts(series_id, tw)
             fut.set_result(TimeSeries(ts))
 
+        print("Latching  ", len(self.loads))
         if len(self.loads) > 0:
-            print("Latching  ", len(self.loads))
             tasks = [do_load(series_id, tw, fut) for series_id, tw, fut in self.loads]
             self.loads = []
             [asyncio.create_task(t) for t in tasks]
@@ -105,18 +105,19 @@ def cps_sysfun(name: str) -> Any:
                         ax = func()
                         return CPS(av=ax, k=k, latch=False)
                     case [h, *t]:
-                        def k2(ax):
-                            #x = await ax
-                            return k1(functools.partial(func, ax), t)
+                        def k2(r):
+                            match r:
+                                case CPS() as cps:
+                                    def k22(x):
+                                        return k2(cps.k(x))
+                                    return CPS(av=cps.av, k=k22, latch=cps.latch)
+                                case ax if inspect.isawaitable(ax):
+                                    return k1(functools.partial(func, ax), t)
+                                case _:
+                                    assert False
 
                         r = aeval(lambda x: x, tw, h)
-                        match r:
-                            case CPS() as cps:
-                                def k22(av):
-                                    return k2(cps.k(av))
-                                return CPS(av=cps.av, k=k22, latch=cps.latch)
-                            case av if inspect.isawaitable(av):
-                                return CPS(av=av, k=k2, latch=False)
+                        return CPS(av=r, k=k2, latch=False)
 
 
             return k1(func, e_args)
@@ -170,19 +171,22 @@ def sys_force(
         e: Expr,
         ) -> Result:
 
+    def k2(r):
+        match r:
+            case CPS() as cps:
+                def k22(x):
+                    return k2(cps.k(x))
+
+                return CPS(av=cps.av, k=k22, latch=cps.latch)
+            case ax if inspect.isawaitable(ax):
+                return CPS(av=ax, k=k, latch=True)
+            case _:
+                assert False
+
     r = aeval(lambda x: x, tw, e)
-    match r:
-        case CPS() as cps:
-            def k22(av):
-                return k(cps.k(av))
+    return k2(r)
 
-            return CPS(av=cps.av, k=k22, latch=True)
-        case av if inspect.isawaitable(av):
-            return CPS(av=av, k=k, latch=True)
-
-
-
-
+'''
 @asysfun("shift")
 def shift_tw(
         storage: Storage,
@@ -192,6 +196,64 @@ def shift_tw(
         e: Expr,
         e_delta: Expr
         ) -> Result:
+
+    def k11(delta_v_s) -> Result:
+        delta_v = await delta_v_s
+        match delta_v:
+            case Lit() as lit:
+                delta = lit.val
+
+                n_tw = TimeWindow(min_index=int(tw.min_index+delta),
+                                  max_index=int(tw.max_index+delta))
+                def k22(r) -> Result:
+                    match r:
+                        case CPS() as cps:
+                            def k22(x):
+                                return k2(cps.k(x))
+                            return CPS(av=cps.av, k=k22, latch=cps.latch)
+
+                        case ax if inspect.isawaitable(ax):
+                            async def get(a_s) -> Value:
+                                s = await a_s
+                                match s:
+                                    case TimeSeries() as ts:
+                                        s = TimeSeries(
+                                            pd.Series(data=ts.ts.values, index=range(tw.min_index, tw.max_index)))
+                                        return s
+                                    case _:
+                                        assert False
+
+                            return CPS(av=ax, k=k11, latch=True)
+                        case _:
+                            assert False
+
+                    return k(get())
+                r = aeval(lambda x: x, n_tw, e)
+                return k22(r)
+
+            case _:
+                assert False
+
+    def k2(r):
+        match r:
+            case CPS() as cps:
+                def k22(x):
+                    return k2(cps.k(x))
+
+                return CPS(av=cps.av, k=k22, latch=cps.latch)
+            case ax if inspect.isawaitable(ax):
+                return CPS(av=ax, k=k11, latch=True)
+            case _:
+                assert False
+
+    r = aeval(lambda x: x, tw, e_delta)
+    return k2(r)
+
+
+
+
+
+
 
     def k11(delta_v) -> Result:
 
@@ -218,7 +280,7 @@ def shift_tw(
 
     r = aeval(lambda x: x, tw, e_delta)
     return r
-
+'''
 
 def aeval(
         k: Callable[[Awaitable[Value]], Result],
@@ -264,10 +326,10 @@ async def execute(e):
                     storage.latch()
                 fut = cps.k(cps.av)
             case x:
+                print("fin")
                 storage.latch()
                 res = await x
                 return res
-
 
 
 async def run() -> None:
