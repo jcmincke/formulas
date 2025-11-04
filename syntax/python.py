@@ -95,11 +95,11 @@ async def run():
     e_1 = (1) + lit(2) + 8 # + f(3) + 78  #ts("e")
     #e = e_1  + e_1 # + (e_1)
 
-    e_1 = ts("1") + ts("2") + ts("3")   #ts("e")
+    e_2 = ts("1") + ts("2") + ts("3")   #ts("e")
     #e = f(e_1)  + e_1 # + (e_1)
 
 
-    e = shift(ts("200"), snd(shift(ts("100"), snd(e_1, lit(8)+3)), 87))
+    e = shift(ts("200"), snd(shift(ts("100"), snd(e_2, lit(8)+3)), 87))
     #e = e_1
 
     #e = (1) + lit(2) + 8

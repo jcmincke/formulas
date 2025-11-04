@@ -105,19 +105,24 @@ def cps_sysfun(name: str) -> Any:
                         ax = func()
                         return CPS(av=ax, k=k, latch=False)
                     case [h, *t]:
-                        def k2(r):
+                        def k2(ax):
+                            return k1(functools.partial(func, ax), t)
+
+                            """
                             match r:
                                 case CPS() as cps:
-                                    def k22(x):
-                                        return k2(cps.k(x))
-                                    return CPS(av=cps.av, k=k22, latch=cps.latch)
+                                    print("22 in cps_sysfun")
+                                    return k2(cps.k(cps.av))
                                 case ax if inspect.isawaitable(ax):
                                     return k1(functools.partial(func, ax), t)
                                 case _:
                                     assert False
+                            """
+                        #r = aeval(lambda x: x, tw, h)
+                        #return CPS(av=r, k=k2, latch=False)
+                        r = aeval(k2, tw, h)
+                        return r
 
-                        r = aeval(lambda x: x, tw, h)
-                        return CPS(av=r, k=k2, latch=False)
 
             return k1(func, e_args)
 
@@ -232,6 +237,7 @@ def shift_tw(
         match r:
             case CPS() as cps:
                 def k22(x):
+                    print("22")
                     return k2(cps.k(x))
 
                 return CPS(av=cps.av, k=k22, latch=cps.latch)
