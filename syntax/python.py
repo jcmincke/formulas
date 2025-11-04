@@ -99,8 +99,10 @@ async def run():
     #e = f(e_1)  + e_1 # + (e_1)
 
 
-    e = shift(ts("200"), snd(shift(ts("100"), snd(e_2, lit(8)+3)), 87))
-    #e = e_1
+    e = shift(ts("200"), snd(shift(ts("100"),
+                                   snd(e_2, lit(8)+3)),
+                             87))
+    #e = e_2
 
     #e = (1) + lit(2) + 8
     c_e = compile(e)

@@ -208,8 +208,20 @@ def shift_tw(
                 n_tw = TimeWindow(min_index=int(tw.min_index+delta),
                                   max_index=int(tw.max_index+delta))
 
-                def k22(r) -> Result:
-                    # r = resultat de type serie ou autre
+                def k22(ax) -> Result:
+                    # ax = resultat de type serie ou autre
+                    async def get() -> Value:
+                        s = await ax
+                        match s:
+                            case TimeSeries() as ts:
+                                s = TimeSeries(
+                                    pd.Series(data=ts.ts.values, index=range(tw.min_index, tw.max_index)))
+                                return s
+                            case _:
+                                assert False
+
+                    return k(get())
+                    """
                     match r:
                         case CPS() as cps:
                             def k32(x):
@@ -230,10 +242,13 @@ def shift_tw(
                             return k(get())
                         case _:
                             assert False
+                    """
                 r = aeval(k22, n_tw, e)
                 return r
 
-    def k2(r):
+    def k2(ax):
+        return CPS(av=ax, k=k11, latch=True)
+        """
         match r:
             case CPS() as cps:
                 def k22(x):
@@ -246,9 +261,10 @@ def shift_tw(
                 return CPS(av=ax, k=k11, latch=True)
             case _:
                 assert False
+        """
 
-    r = aeval(lambda x: x, tw, e_delta)
-    return k2(r)
+    r = aeval(k2, tw, e_delta)
+    return r #k2(r)
 
 
 
