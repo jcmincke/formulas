@@ -104,20 +104,23 @@ async def run():
     #e = f(e_1)  + e_1 # + (e_1)
 
 
-    e = shift(ts("200"), snd(shift(ts("100"),
+    e5 = shift(ts("200"), snd(shift(ts("100"),
                                    snd(e_2, lit(8)+3)),
                              87))
-    e = e + e
     #e = e_2
 
 
     e = (1) + lit(2) + 8
 
     e = lit(1)
-    for i in range(16):
+    for i in range(10):
         e = f(e) + f(e)
 
     #e = f(ts("1") + ts("2")) + ts("3")   #ts("e")
+
+    #e = e5
+    #e = e + e
+
     c_e = compile(e)
     r = await execute(c_e)
     #r = await aeval(e, aget_ts, sys_fct_registry)
