@@ -65,7 +65,7 @@ Result: TypeAlias = Awaitable[Value] | CPSLatch
 class RegisteredFunctionP(Protocol):
     def __call__(self,
                  k: Callable[[Awaitable[Value]], "Result"],
-                 aeval: Any,
+                 aeval: Callable[[Callable[[Awaitable[Value]], Result], TimeWindow, Expr], Result],
                  tw: TimeWindow,
                  *args: Expr
                  ) -> "Result": ...
@@ -99,8 +99,17 @@ def sysfun(name: str) -> Any:
         return wrapper
     return decorator
 
+
 def cps_sysfun(name: str) -> Any:
     def decorator(func: Any) -> Any:
+
+        def make_async(func: Any):
+            async def inner(*a_args: Awaitable[Value]):
+                args = [await a for a in a_args]
+                return func(*args)
+            return inner
+
+        a_func = make_async(func)
         def wrapper(k: Callable[[Awaitable[Value]], Result],
                     aeval: Callable[[Callable[[Awaitable[Value]], Result], TimeWindow, Expr], Result],
                     tw: TimeWindow,
@@ -108,21 +117,21 @@ def cps_sysfun(name: str) -> Any:
                     **e_kwargs: Expr
                     ) -> Result:
 
-            def k1(func: Any, *e_args: Expr) -> Result:
+            def k1(a_func: Any, *e_args: Expr) -> Result:
                 match e_args:
                     case []:
-                        ax = func()
-                        return k(ax) #CPS(av=ax, k=k)
+                        ax = a_func()
+                        return k(ax)
                     case [h, *t]:
                         def k2(ax: Awaitable[Value]) -> Result:
-                            return k1(functools.partial(func, ax), *t)
+                            return k1(functools.partial(a_func, ax), *t)
 
                         r = aeval(k2, tw, h)
                         return r
                     case _:
                         assert False
 
-            return k1(func, *e_args)
+            return k1(a_func, *e_args)
 
         sys_fct_registry[name] = wrapper
         return wrapper
@@ -130,9 +139,7 @@ def cps_sysfun(name: str) -> Any:
 
 
 @cps_sysfun(name="+")
-async def add(ax: Awaitable[Value], ay: Awaitable[Value]) -> Value:
-    x = await ax
-    y = await ay
+def add(x: Value, y: Value) -> Value:
     match (x, y):
         case (Lit() as vx, Lit() as vy):
             return Lit(vx.val + vy.val)
@@ -144,7 +151,6 @@ async def add(ax: Awaitable[Value], ay: Awaitable[Value]) -> Value:
             return TimeSeries(vx.ts + vy.ts)
         case _:
             assert False
-
 
 
 @sysfun(name="snd")
@@ -168,7 +174,6 @@ def asysfun(name: str) -> Any:
     return decorator
 
 
-"""
 @asysfun("force")
 def sys_force(
         k: Callable[[Awaitable[Value]], Result],
@@ -177,21 +182,12 @@ def sys_force(
         e: Expr,
         ) -> Result:
 
-    def k2(r):
-        match r:
-            case CPS() as cps:
-                def k22(x):
-                    return k2(cps.k(x))
+    def k2(ax: Awaitable[Value]) -> Result:
+        return CPSLatch(av=ax, k=lambda x: k(to_async(x)))
 
-                return CPS(av=cps.av, k=k22, latch=cps.latch)
-            case ax if inspect.isawaitable(ax):
-                return CPS(av=ax, k=k, latch=True)
-            case _:
-                assert False
+    r = aeval(k2, tw, e)
+    return r
 
-    r = aeval(lambda x: x, tw, e)
-    return k2(r)
-"""
 
 @asysfun("shift")
 def shift_tw(
@@ -233,7 +229,7 @@ def shift_tw(
         return CPSLatch(av=ax, k=k11)
 
     r = aeval(k2, tw, e_delta)
-    return r 
+    return r
 
 
 

@@ -15,6 +15,11 @@ match 6.8:
         print("num", x)
 """
 
+import sys
+print(sys.getrecursionlimit())
+
+#sys.setrecursionlimit(40000)
+
 def lift(x):
     match x:
         case int() | float() as v:
@@ -102,9 +107,17 @@ async def run():
     e = shift(ts("200"), snd(shift(ts("100"),
                                    snd(e_2, lit(8)+3)),
                              87))
+    e = e + e
     #e = e_2
 
-    #e = (1) + lit(2) + 8
+
+    e = (1) + lit(2) + 8
+
+    e = lit(1)
+    for i in range(16):
+        e = f(e) + f(e)
+
+    #e = f(ts("1") + ts("2")) + ts("3")   #ts("e")
     c_e = compile(e)
     r = await execute(c_e)
     #r = await aeval(e, aget_ts, sys_fct_registry)
