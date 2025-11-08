@@ -6,7 +6,7 @@ from typing import Sequence, Dict, TypeAlias, Protocol
 
 from aeval import aeval
 from formulas.atweval import execute
-from formulas.core import TimeWindow, ExprStr
+from formulas.core import TimeWindow
 from storage import aget_ts
 from sysfcts import sys_fct_registry
 from formulas import core as c
@@ -44,33 +44,38 @@ class NumProtocol(Protocol):
         return SysFct("+")(lift(other), self)
 
 
-@dataclass
+@dataclass(frozen=True)
 class ExprLit(NumProtocol):
     val: int|float
 
-@dataclass
+@dataclass(frozen=True)
+class ExprStr:
+    val: str
+
+@dataclass(frozen=True)
 class ExprBool:
     tf: bool
 
-@dataclass
+@dataclass(frozen=True)
 class ExprTimeSeries(NumProtocol):
     series_id: str
 
 
-@dataclass
+@dataclass(frozen=True)
 class SysFct():
     name: str
 
     def __call__(self, *args, **kwargs):
         return ExprCall(sys_fct=self, args=args, kwargs=kwargs)
 
-@dataclass
+@dataclass(frozen=True)
 class ExprCall(NumProtocol):
     sys_fct: SysFct
     args: Sequence["Expr"]
     kwargs: Dict[str, "Expr"] = field(default_factory=dict)
 
     def __hash__(self):
+        print("HASHING", self.sys_fct, id(self))
         return id(self)
 
 
@@ -97,7 +102,7 @@ def snd(x, y):
 def debug(s, x):
     return SysFct("debug")(lift(s), lift(x))
 
-functools.lru_cache(maxsize=1024)
+@functools.lru_cache(maxsize=1024)
 def compile(e: Expr):
     match e:
         case ExprLit() as v:
@@ -152,8 +157,8 @@ async def run():
     #e = e5
     #e = e + e
 
-    g(e)
-    g(e)
+    #g(e)
+    #g(e)
 
     c_e = compile(e)
     tw = TimeWindow(min_index=0, max_index=3)

@@ -1,9 +1,10 @@
 
 import asyncio
 import functools
+import inspect
 from asyncio import Future
 from dataclasses import dataclass
-from typing import Awaitable, Callable, Coroutine, Dict, List, Protocol, Tuple, TypeAlias, TypeVar, cast
+from typing import Awaitable, Callable, Coroutine, Dict, List, Protocol, Tuple, TypeAlias, TypeVar, cast, Any
 
 import pandas as pd
 
@@ -17,6 +18,13 @@ A = TypeVar("A")
 async def to_async(v: A) -> A:
     return v
 
+@dataclass
+class Ref:
+    val: Any | None = None
+
+    def __call__(self):
+        assert self.val is not None
+        return self.val
 
 class AsyncCache():
 
@@ -38,16 +46,17 @@ class Cache():
     def __init__(self):
         self._cache = dict()
 
-    def cache(self, e: Expr, tw: TimeWindow, v:Value):
+    def cache(self, e: Expr, tw: TimeWindow, ax:Awaitable) -> None:
         oid = id(e)
-        assert (oid, tw) not in self._cache
-        print("caching ", oid, tw)
-        self._cache[(oid, tw)] = v
+        if (oid, tw) in self._cache:
+            return None  #self._cache[(oid, tw)]
+        print("caching ", oid)
+        self._cache[(oid, tw)] = ax
 
-    def lookup(self, e: Expr, tw: TimeWindow) -> Value|None:
+    def lookup(self, e: Expr, tw: TimeWindow) -> Awaitable|None:
         oid = id(e)
         r = self._cache.get((oid, tw), None)
-        print("look up", oid, tw, r)
+        print("look up", oid, r)
         return r
 
     def clear(self):
@@ -143,7 +152,7 @@ def cps_sysfun(name: str) -> Callable[[ValueFunctionP], RegisteredFunctionP]:
     def decorator(func: ValueFunctionP) -> RegisteredFunctionP:
         def make_async(func: ValueFunctionP) -> ValueAsyncFunctionP:
             async def inner(*a_args: Awaitable[Value], **_: Awaitable[Value]) -> Value:
-                args = [await a for a in a_args]
+                args = [await the_async_cache.eval(a) for a in a_args]
                 return func(*args)
 
             return inner
@@ -161,7 +170,7 @@ def cps_sysfun(name: str) -> Callable[[ValueFunctionP], RegisteredFunctionP]:
                 match e_args:
                     case []:
                         ax = a_func()
-                        return k(the_async_cache.eval(ax))
+                        return k(ax)
                     case [h, *t]:
 
                         def k2(ax: Awaitable[Value]) -> Result:
@@ -301,24 +310,34 @@ def aeval(
     def aeval_one(k: Callable[[Awaitable[Value]], Result], tw: TimeWindow, e: Expr) -> Result:
         match e:
             case ExprLit() as v:
-                return k(the_async_cache.eval(to_async(Lit(v.val))))
+                return k(to_async(Lit(v.val)))
             case ExprStr() as v:
-                return k(the_async_cache.eval(to_async(Str(v.val))))
+                return k(to_async(Str(v.val)))
             case ExprBool() as v:
-                return k(the_async_cache.eval(to_async(Bool(v.tf))))
+                return k(to_async(Bool(v.tf)))
             case ExprTimeSeries() as ts:
                 fut = storage.load(ts.series_id, tw)
-                return k(the_async_cache.eval(fut))
+                return k(fut)
             case ExprCall() as call:
-
+                print("call id", id(call))
                 match the_cache.lookup(call, tw):
                     case None:
+                        the_ref = Ref()
+                        the_cache.cache(call, tw, Ref())
                         k_or_cps = sys_fct_registry[call.sys_fun](k, aeval_one, tw, *call.args)
                         #print("==== ", type(k_or_cps), " ====")
-                        the_cache.cache(call, tw, k_or_cps)
-                        return k_or_cps
-                    case k_or_cps:
-                        return k_or_cps
+                        #reveal_type(k_or_cps)
+                        #the_cache.cache(call, tw, k_or_cps)
+                        match k_or_cps:
+                            case ax if inspect.isawaitable(ax):
+                                the_ref.v = ax
+                                return ax
+                            case CPSLatch():
+                                return k_or_cps
+                            case _:
+                                assert False
+                    case Ref() as ref:
+                        return ref()
             case _:
                 assert False
 
