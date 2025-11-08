@@ -1,10 +1,12 @@
 import asyncio
+import functools
 
 from dataclasses import dataclass, field
 from typing import Sequence, Dict, TypeAlias, Protocol
 
 from aeval import aeval
 from formulas.atweval import execute
+from formulas.core import TimeWindow, ExprStr
 from storage import aget_ts
 from sysfcts import sys_fct_registry
 from formulas import core as c
@@ -24,6 +26,8 @@ def lift(x):
     match x:
         case int() | float() as v:
             return lit(v)
+        case str() as v:
+            return st(v)
         case bool() as v:
             return bool(v)
         case e if isinstance(e, Expr):
@@ -66,14 +70,20 @@ class ExprCall(NumProtocol):
     args: Sequence["Expr"]
     kwargs: Dict[str, "Expr"] = field(default_factory=dict)
 
+    def __hash__(self):
+        return id(self)
 
-Expr: TypeAlias = ExprLit|ExprBool|ExprTimeSeries|ExprCall
+
+Expr: TypeAlias = ExprLit|ExprStr|ExprBool|ExprTimeSeries|ExprCall
 
 def f(e):
     return SysFct("force")(lift(e))
 
 def lit(v):
     return ExprLit(val=v)
+
+def st(v):
+    return ExprStr(val=v)
 
 def ts(series_id: str):
     return ExprTimeSeries(series_id=series_id)
@@ -84,10 +94,16 @@ def shift(e, delta_v):
 def snd(x, y):
     return SysFct("snd")(lift(x), lift(y))
 
+def debug(s, x):
+    return SysFct("debug")(lift(s), lift(x))
+
+functools.lru_cache(maxsize=1024)
 def compile(e: Expr):
     match e:
         case ExprLit() as v:
             return c.ExprLit(val=v.val)
+        case ExprStr() as v:
+            return c.ExprStr(val=v.val)
         case ExprTimeSeries() as ts:
             return c.ExprTimeSeries(series_id=ts.series_id)
         case ExprCall() as call:
@@ -95,6 +111,10 @@ def compile(e: Expr):
             return c.ExprCall(sys_fun=call.sys_fct.name,
                               args=compiled_args)
 
+@functools.lru_cache(maxsize=1)
+def g(e):
+    print("eee")
+    return e
 
 async def run():
     e_1 = (1) + lit(2) + 8 # + f(3) + 78  #ts("e")
@@ -116,13 +136,28 @@ async def run():
     for i in range(10):
         e = f(e) + f(e)
 
+    ts200 = ts("200")
+
+    e = shift(ts200, 1)  + shift(ts200, -1)
+    e = debug("======", shift(shift(ts200, 1), -1))
+    e = debug("======", 6)
+
+    e = debug("===", lit(6) + lit(6))
+    e = debug("======", 6)
+    e = e + e
     #e = f(ts("1") + ts("2")) + ts("3")   #ts("e")
+
+    #e = debug(st("kkk"), 6)
 
     #e = e5
     #e = e + e
 
+    g(e)
+    g(e)
+
     c_e = compile(e)
-    r = await execute(c_e)
+    tw = TimeWindow(min_index=0, max_index=3)
+    r = await execute(c_e, tw)
     #r = await aeval(e, aget_ts, sys_fct_registry)
     #fut = await r
     # fut = await asyncio.gather(r)
@@ -133,3 +168,4 @@ async def run():
 
 asyncio.run(run())
 
+# [1,2,3] + [-1, 0, 1] = 0, 2, 4

@@ -1,3 +1,4 @@
+
 import asyncio
 import functools
 from asyncio import Future
@@ -6,10 +7,54 @@ from typing import Awaitable, Callable, Coroutine, Dict, List, Protocol, Tuple, 
 
 import pandas as pd
 
-from formulas.core import Bool, Expr, ExprBool, ExprCall, ExprLit, ExprTimeSeries, Lit, TimeSeries, TimeWindow, Value
+from formulas.core import Bool, Expr, ExprBool, ExprCall, ExprLit, ExprTimeSeries, Lit, TimeSeries, TimeWindow, Value, \
+    ExprStr, Str
+
 
 A = TypeVar("A")
 
+
+async def to_async(v: A) -> A:
+    return v
+
+
+class AsyncCache():
+
+    def __init__(self):
+        self.cache = {}
+
+    async def eval(self, ax):
+        if id(ax) in self.cache:
+            print("async cache HIT", id(ax), self.cache[id(ax)])
+            return self.cache[id(ax)]
+
+        x = await ax
+        print("async cache MISS", id(ax), x)
+        self.cache[id(ax)] = x
+        return x
+
+
+class Cache():
+    def __init__(self):
+        self._cache = dict()
+
+    def cache(self, e: Expr, tw: TimeWindow, v:Value):
+        oid = id(e)
+        assert (oid, tw) not in self._cache
+        print("caching ", oid, tw)
+        self._cache[(oid, tw)] = v
+
+    def lookup(self, e: Expr, tw: TimeWindow) -> Value|None:
+        oid = id(e)
+        r = self._cache.get((oid, tw), None)
+        print("look up", oid, tw, r)
+        return r
+
+    def clear(self):
+        self._cache = dict()
+
+the_cache = Cache()
+the_async_cache = AsyncCache()
 
 async def f(ax: Awaitable[int]) -> int:
     x = await ax
@@ -116,7 +161,7 @@ def cps_sysfun(name: str) -> Callable[[ValueFunctionP], RegisteredFunctionP]:
                 match e_args:
                     case []:
                         ax = a_func()
-                        return k(ax)
+                        return k(the_async_cache.eval(ax))
                     case [h, *t]:
 
                         def k2(ax: Awaitable[Value]) -> Result:
@@ -157,6 +202,18 @@ def snd(*args: Value, **kwargs: Value) -> Value:
     return y
 
 
+
+@cps_sysfun(name="debug")
+def sys_debug(*args: Value, **_: Value) -> Value:
+    [s, x] = args
+    match s:
+        case Str() as vx:
+            print(f"{s}: {x}")
+            return x
+        case _:
+            assert False
+
+
 def asysfun(name: str) -> Callable[[RegisteredFunctionP], RegisteredFunctionP]:
     def decorator(func: RegisteredFunctionP) -> RegisteredFunctionP:
         def wrapper(
@@ -172,6 +229,7 @@ def asysfun(name: str) -> Callable[[RegisteredFunctionP], RegisteredFunctionP]:
         return wrapper
 
     return decorator
+
 
 
 @asysfun("force")
@@ -243,16 +301,24 @@ def aeval(
     def aeval_one(k: Callable[[Awaitable[Value]], Result], tw: TimeWindow, e: Expr) -> Result:
         match e:
             case ExprLit() as v:
-                print("Leaf = ", v.val)
-                return k(to_async(Lit(v.val)))
+                return k(the_async_cache.eval(to_async(Lit(v.val))))
+            case ExprStr() as v:
+                return k(the_async_cache.eval(to_async(Str(v.val))))
             case ExprBool() as v:
-                return k(to_async(Bool(v.tf)))
+                return k(the_async_cache.eval(to_async(Bool(v.tf))))
             case ExprTimeSeries() as ts:
                 fut = storage.load(ts.series_id, tw)
-                return k(fut)
+                return k(the_async_cache.eval(fut))
             case ExprCall() as call:
-                k_or_cps = sys_fct_registry[call.sys_fun](k, aeval_one, tw, *call.args)
-                return k_or_cps
+
+                match the_cache.lookup(call, tw):
+                    case None:
+                        k_or_cps = sys_fct_registry[call.sys_fun](k, aeval_one, tw, *call.args)
+                        #print("==== ", type(k_or_cps), " ====")
+                        the_cache.cache(call, tw, k_or_cps)
+                        return k_or_cps
+                    case k_or_cps:
+                        return k_or_cps
             case _:
                 assert False
 
@@ -264,9 +330,8 @@ def force(e: Expr) -> Expr:
     return ExprCall(args=[e], sys_fun="force")
 
 
-async def execute(e: Expr) -> Value:
+async def execute(e: Expr, tw: TimeWindow) -> Value:
     storage = Storage()
-    tw = TimeWindow(min_index=1, max_index=3)
 
     fut = aeval(lambda x: x, e, storage, sys_fct_registry, tw)
     while True:
