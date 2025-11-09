@@ -149,7 +149,10 @@ async def run():
 
     e = debug("===", lit(6) + lit(6))
     e = debug("======", 6)
-    e = e + e
+    #e = lit(5)
+    #e = e + e
+    e = e + e + (e + e)
+    #e = lit(5)+ lit(5)
     #e = f(ts("1") + ts("2")) + ts("3")   #ts("e")
 
     #e = debug(st("kkk"), 6)

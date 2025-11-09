@@ -20,18 +20,18 @@ async def to_async(v: A) -> A:
 
 @dataclass
 class Ref:
-    val: Any | None = None
+    val: Awaitable[Value] | None = None
 
-    def __call__(self):
+    def __call__(self) -> Awaitable[Value]:
         assert self.val is not None
         return self.val
 
 class AsyncCache():
 
-    def __init__(self):
-        self.cache = {}
+    def __init__(self) -> None:
+        self.cache: Dict[int, Value] = {}
 
-    async def eval(self, ax):
+    async def eval(self, ax: Awaitable[Value]) -> Value:
         if id(ax) in self.cache:
             print("async cache HIT", id(ax), self.cache[id(ax)])
             return self.cache[id(ax)]
@@ -43,23 +43,23 @@ class AsyncCache():
 
 
 class Cache():
-    def __init__(self):
-        self._cache = dict()
+    def __init__(self) -> None:
+        self._cache: Dict[Tuple[int, TimeWindow], Awaitable[Value]|Ref|None] = dict()
 
-    def cache(self, e: Expr, tw: TimeWindow, ax:Awaitable) -> None:
+    def cache(self, e: Expr, tw: TimeWindow, ax:Awaitable[Value]|Ref) -> None:
         oid = id(e)
         if (oid, tw) in self._cache:
             return None  #self._cache[(oid, tw)]
         print("caching ", oid)
         self._cache[(oid, tw)] = ax
 
-    def lookup(self, e: Expr, tw: TimeWindow) -> Awaitable|None:
+    def lookup(self, e: Expr, tw: TimeWindow) -> Awaitable[Value]|Ref|None:
         oid = id(e)
         r = self._cache.get((oid, tw), None)
         print("look up", oid, r)
         return r
 
-    def clear(self):
+    def clear(self) -> None:
         self._cache = dict()
 
 the_cache = Cache()
@@ -69,9 +69,6 @@ async def f(ax: Awaitable[int]) -> int:
     x = await ax
     return x
 
-
-async def to_async(v: A) -> A:
-    return v
 
 
 async def aget_tw_ts(series_id: str, tw: TimeWindow) -> pd.Series:  # type: ignore [explicit-any]
@@ -115,7 +112,7 @@ class CPSLatch:
     k: Callable[[Value], "Result"]
 
 
-Result: TypeAlias = Awaitable[Value] | CPSLatch
+Result: TypeAlias = Awaitable[Value] | CPSLatch | Ref
 
 
 class ValueFunctionP(Protocol):
@@ -151,8 +148,16 @@ sys_fct_registry: Dict[str, RegisteredFunctionP] = {}
 def cps_sysfun(name: str) -> Callable[[ValueFunctionP], RegisteredFunctionP]:
     def decorator(func: ValueFunctionP) -> RegisteredFunctionP:
         def make_async(func: ValueFunctionP) -> ValueAsyncFunctionP:
-            async def inner(*a_args: Awaitable[Value], **_: Awaitable[Value]) -> Value:
-                args = [await the_async_cache.eval(a) for a in a_args]
+            async def inner(*a_args: Awaitable[Value]|Ref, **_: Awaitable[Value]|Ref) -> Value:
+                args = []
+                for a_arg in a_args:
+                    match a_arg:
+                        case ax if inspect.isawaitable(ax):
+                            x = await ax
+                            args.append(x)
+                        case Ref() as ref:
+                            x = await ref()
+                            args.append(x)
                 return func(*args)
 
             return inner
@@ -320,26 +325,33 @@ def aeval(
                 return k(fut)
             case ExprCall() as call:
                 print("call id", id(call))
+                #reveal_type(the_cache.lookup(call, tw))
                 match the_cache.lookup(call, tw):
                     case None:
                         the_ref = Ref()
-                        the_cache.cache(call, tw, Ref())
-                        k_or_cps = sys_fct_registry[call.sys_fun](k, aeval_one, tw, *call.args)
+                        the_cache.cache(call, tw, the_ref)
+                        def k1(ax: Awaitable[Value]) -> Result:
+                            print('-----  -------  ----')
+                            the_ref.val = ax
+                            return k(ax)
+                        k_or_cps = sys_fct_registry[call.sys_fun](k1, aeval_one, tw, *call.args)
                         #print("==== ", type(k_or_cps), " ====")
                         #reveal_type(k_or_cps)
                         #the_cache.cache(call, tw, k_or_cps)
                         match k_or_cps:
                             case ax if inspect.isawaitable(ax):
-                                the_ref.v = ax
                                 return ax
                             case CPSLatch():
                                 return k_or_cps
+                            case Ref() as ref:
+                                return ref
                             case _:
                                 assert False
                     case Ref() as ref:
-                        return ref()
+                        return ref
             case _:
                 assert False
+        #return to_async(Lit(5))
 
     fut = aeval_one(k, tw, e)
     return fut
@@ -361,6 +373,11 @@ async def execute(e: Expr, tw: TimeWindow) -> Value:
                 storage.latch()
                 v = await cps.av
                 fut = cps.k(v)
+            case Ref() as ref:
+                print("fin")
+                storage.latch()
+                res = await ref()
+                return res
             case x:
                 print("fin")
                 storage.latch()
