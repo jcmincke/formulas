@@ -141,17 +141,22 @@ async def run():
     for i in range(10):
         e = f(e) + f(e)
 
-    ts200 = ts("200")
+    ts200 = ts("200") #+ ts("201")
 
-    e = shift(ts200, 1)  + shift(ts200, -1)
-    e = debug("======", shift(shift(ts200, 1), -1))
-    e = debug("======", 6)
+    e1 = debug("====== 1", shift(ts200, 1))
+    e2 = debug("====== -1", shift(ts200, -1))
 
-    e = debug("===", lit(6) + lit(6))
-    e = debug("======", 6)
+    e1 = debug("====== 1", ts200)
+    e2 = debug("====== 1", ts200)
+
+    e = e1 + e1
+    #e = debug("======", 6)
+
+    #e = debug("===", lit(6) + lit(6))
+    #e = debug("======", 6)
     #e = lit(5)
     #e = e + e
-    e = e + e + (e + e)
+    #e = e + e + (e + e)
     #e = lit(5)+ lit(5)
     #e = f(ts("1") + ts("2")) + ts("3")   #ts("e")
 

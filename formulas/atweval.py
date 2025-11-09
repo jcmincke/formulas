@@ -20,6 +20,7 @@ async def to_async(v: A) -> A:
 
 @dataclass
 class Ref:
+    fct: str
     val: Awaitable[Value] | None = None
 
     def __call__(self) -> Awaitable[Value]:
@@ -44,23 +45,23 @@ class AsyncCache():
 
 class Cache():
     def __init__(self) -> None:
-        self._cache: Dict[Tuple[int, TimeWindow], Awaitable[Value]|Ref|None] = dict()
+        self.the_cache: Dict[Tuple[int, TimeWindow], Awaitable[Value] | Ref | None] = dict()
 
     def cache(self, e: Expr, tw: TimeWindow, ax:Awaitable[Value]|Ref) -> None:
         oid = id(e)
-        if (oid, tw) in self._cache:
+        if (oid, tw) in self.the_cache:
             return None  #self._cache[(oid, tw)]
         print("caching ", oid)
-        self._cache[(oid, tw)] = ax
+        self.the_cache[(oid, tw)] = ax
 
     def lookup(self, e: Expr, tw: TimeWindow) -> Awaitable[Value]|Ref|None:
         oid = id(e)
-        r = self._cache.get((oid, tw), None)
+        r = self.the_cache.get((oid, tw), None)
         print("look up", oid, r)
         return r
 
     def clear(self) -> None:
-        self._cache = dict()
+        self.the_cache = dict()
 
 the_cache = Cache()
 the_async_cache = AsyncCache()
@@ -134,6 +135,7 @@ class ValueAsyncFunctionP(Protocol):
 class RegisteredFunctionP(Protocol):
     def __call__(
         self,
+        the_ref: Ref,
         k: Callable[[Awaitable[Value]], Result],
         aeval: Callable[[Callable[[Awaitable[Value]], Result], TimeWindow, Expr], Result],
         tw: TimeWindow,
@@ -165,6 +167,7 @@ def cps_sysfun(name: str) -> Callable[[ValueFunctionP], RegisteredFunctionP]:
         a_func = make_async(func)
 
         def wrapper(
+            the_ref: Ref,
             k: Callable[[Awaitable[Value]], Result],
             aeval: Callable[[Callable[[Awaitable[Value]], Result], TimeWindow, Expr], Result],
             tw: TimeWindow,
@@ -175,6 +178,8 @@ def cps_sysfun(name: str) -> Callable[[ValueFunctionP], RegisteredFunctionP]:
                 match e_args:
                     case []:
                         ax = a_func()
+                        the_ref.val = ax
+                        print("setting ref ", the_ref)
                         return k(ax)
                     case [h, *t]:
 
@@ -328,13 +333,14 @@ def aeval(
                 #reveal_type(the_cache.lookup(call, tw))
                 match the_cache.lookup(call, tw):
                     case None:
-                        the_ref = Ref()
+                        print("create ref ", call.sys_fun)
+                        the_ref = Ref(call.sys_fun)
                         the_cache.cache(call, tw, the_ref)
                         def k1(ax: Awaitable[Value]) -> Result:
-                            print('-----  -------  ----')
+                            print("storing ref ", the_ref.fct)
                             the_ref.val = ax
                             return k(ax)
-                        k_or_cps = sys_fct_registry[call.sys_fun](k1, aeval_one, tw, *call.args)
+                        k_or_cps = sys_fct_registry[call.sys_fun](the_ref, k, aeval_one, tw, *call.args)
                         #print("==== ", type(k_or_cps), " ====")
                         #reveal_type(k_or_cps)
                         #the_cache.cache(call, tw, k_or_cps)
@@ -348,7 +354,8 @@ def aeval(
                             case _:
                                 assert False
                     case Ref() as ref:
-                        return ref
+                        print("found cached ref", ref)
+                        return k(ref)
             case _:
                 assert False
         #return to_async(Lit(5))
@@ -374,7 +381,7 @@ async def execute(e: Expr, tw: TimeWindow) -> Value:
                 v = await cps.av
                 fut = cps.k(v)
             case Ref() as ref:
-                print("fin")
+                print("fin ref", ref)
                 storage.latch()
                 res = await ref()
                 return res
