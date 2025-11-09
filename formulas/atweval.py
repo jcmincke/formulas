@@ -155,10 +155,10 @@ def cps_sysfun(name: str) -> Callable[[ValueFunctionP], RegisteredFunctionP]:
                 for a_arg in a_args:
                     match a_arg:
                         case ax if inspect.isawaitable(ax):
-                            x = await ax
+                            x = await the_async_cache.eval(ax)
                             args.append(x)
                         case Ref() as ref:
-                            x = await ref()
+                            x = await the_async_cache.eval(ref())
                             args.append(x)
                 return func(*args)
 
@@ -236,6 +236,7 @@ def sys_debug(*args: Value, **_: Value) -> Value:
 def asysfun(name: str) -> Callable[[RegisteredFunctionP], RegisteredFunctionP]:
     def decorator(func: RegisteredFunctionP) -> RegisteredFunctionP:
         def wrapper(
+            the_ref: Ref,
             k: Callable[[Awaitable[Value]], Result],
             aeval: Callable[[Callable[[Awaitable[Value]], Result], TimeWindow, Expr], Result],
             tw: TimeWindow,

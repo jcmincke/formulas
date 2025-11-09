@@ -146,10 +146,10 @@ async def run():
     e1 = debug("====== 1", shift(ts200, 1))
     e2 = debug("====== -1", shift(ts200, -1))
 
-    e1 = debug("====== 1", ts200)
-    e2 = debug("====== 1", ts200)
+    #e1 = debug("====== 1", ts200)
+    #e2 = debug("====== 1", ts200)
 
-    e = e1 + e1
+    e = (e1 + e2+ e1 + e2)
     #e = debug("======", 6)
 
     #e = debug("===", lit(6) + lit(6))
