@@ -20,7 +20,7 @@ match 6.8:
 import sys
 print(sys.getrecursionlimit())
 
-#sys.setrecursionlimit(40000)
+sys.setrecursionlimit(40000)
 
 def lift(x):
     match x:
@@ -102,6 +102,9 @@ def snd(x, y):
 def debug(s, x):
     return SysFct("debug")(lift(s), lift(x))
 
+def force(e: Expr) -> Expr:
+    return SysFct("force")(lift(e))
+
 @functools.lru_cache(maxsize=1024)
 def compile(e: Expr):
     match e:
@@ -168,6 +171,20 @@ async def run():
     #g(e)
     #g(e)
 
+    e = lit(1)
+    for i in range(6):
+        if i % 2 == 0:
+            e = (e+e)
+        else:
+            e = e+e
+    #e = (lit(5))
+    #e = e + force(lit(5))
+    #e = e + force(lit(5))
+    #e = e + force(e)
+    #e = e + force(e)
+
+    #e = e + force(e)
+
     c_e = compile(e)
     tw = TimeWindow(min_index=0, max_index=3)
     r = await execute(c_e, tw)
@@ -176,7 +193,9 @@ async def run():
     # fut = await asyncio.gather(r)
     print("--------------")
     #print(fut.result())
-    print(r)
+    print("RES = ", r)
+
+    #await asyncio.sleep(10)
 
 
 asyncio.run(run())
