@@ -1,0 +1,13 @@
+spec to Claude:
+
+autre problème. quelle sont les stratégies possibles pour le problème suivant:
+* calcul sur base d'ast de timeseries dérivées à partir de timeseries de base (TS0).
+* l'ast peut-être assez complexe.
+* les TS0 sont lues à partir d'une DB et sont lentes à charger. Il est mieux de pouvoir les charger en batch et non de façon séquentielle.
+* Il doit être possible de charger des sous ensemble de TS0 pendant le calcul. Le calcul est donc suspendu et attend que les TS0 néecessaires soient chargée en mémoire.
+* Il doit être possible d'utiliser de IO non bloquant pour charger les TS0. Il y a donc une problématique de concurence
+Quelle serait la stratégie à adopter?
+
+précisions:
+* les TS0 sont les feuilles de l'ast et ne sont pas données comme input (comme dans la classe "Suspend")
+* dans certains cas, même si on connait l'id d'un TS0, on doit attendre que le calcul fournisse une information spécifique afin de charger cett TSO. Typiquement, une fenêtre temporelle (restriction sur les données à charger) est le résultat d'une évaluation précédente d'un partie de l'AST.
