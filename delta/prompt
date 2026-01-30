@@ -1,0 +1,31 @@
+I need to store timeseries with series_id as uuid in a storage system S.
+
+The TS is {
+series_id: uuid,
+time: timestamp,
+value: float,
+forecast_date: timestamp
+publication_date: timestamp
+}
+
+about 10000 TS.
+for each TS, 1 forecast_date per hour.
+for each (TS, forecast_date): 15 * 24 times (1h hour resolution).
+
+partition per year.
+The TS are bucketized (stable): N buckets and 300-500 TS per bucket.
+
+I read TS in batch of 100-200 TS.
+I read each TS in a batch over 1 year.
+
+Batches and buckets are likely to overlap but not always.
+
+I want to use polars to read TS with direct access to parquet files
+I want to control parquet row groups/statistics.
+TS attributes can be sorted before being written to storage.
+
+I want to use deltalake to guarantee read/write consistency.
+
+Can you present me with an step-by-step implementation plan.
+- The plan should contain a TS generator
+- storage is on local FS

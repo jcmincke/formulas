@@ -27,3 +27,12 @@ DATA_ROOT = "./data"
 # -------------------------
 
 RANDOM_SEED = 42
+
+
+# -------------------------
+# WRITER TUNING
+# -------------------------
+
+MAX_TS_PER_FILE = 10          # sweet spot: 5–20
+ROW_GROUP_SIZE = 1_000_000    # rows (~64–128MB depending on schema)
+PARQUET_COMPRESSION = "zstd"

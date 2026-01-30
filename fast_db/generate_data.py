@@ -1,7 +1,11 @@
 # generate_data.py
 from datetime import datetime, timedelta
+import datetime as dt
 import numpy as np
 import polars as pl
+
+from datetime import datetime, timedelta
+
 from config import (
     YEAR,
     FORECAST_FREQ,
@@ -9,7 +13,47 @@ from config import (
     POINT_FREQ,
 )
 
-def generate_ts_data(series_id, year):
+
+def generate_ts_data_fast(series_id, year):
+    POINT_FREQ_NS = int(POINT_FREQ.total_seconds() * 1_000_000_000)
+    FORECAST_FREQ_NS = int(FORECAST_FREQ.total_seconds() * 1_000_000_000)
+
+    start = np.datetime64(f"{year}-01-01", "ns")
+    end = np.datetime64(f"{year + 1}-01-01", "ns")
+
+    forecast_dates = np.arange(
+        start,
+        end,
+        np.timedelta64(FORECAST_FREQ_NS, "ns"),
+        dtype="datetime64[ns]",
+    )
+
+    n_forecasts = forecast_dates.size
+
+    horizon = np.arange(POINTS_PER_FORECAST) * np.timedelta64(
+        POINT_FREQ_NS, "ns"
+    )
+
+    times = forecast_dates[:, None] + horizon[None, :]
+    times_flat = times.reshape(-1)
+
+    forecast_dates_full = np.repeat(forecast_dates, POINTS_PER_FORECAST)
+
+    i = np.tile(np.arange(POINTS_PER_FORECAST), n_forecasts)
+    values = np.sin(i / 24.0) + np.random.normal(0, 0.1, size=i.size)
+
+    return pl.DataFrame(
+        {
+            "series_id": np.full(times_flat.size, series_id.bytes, dtype=object),
+            "forecast_date": forecast_dates_full,
+            "time": times_flat,
+            "value": values,
+            "publication_date": forecast_dates_full,
+        }
+    )
+
+
+def generate_ts_data_orig(series_id, year):
     """
     Generates all rows for ONE time series for ONE year.
 
@@ -62,7 +106,7 @@ def generate_batch_data(batch_id, series_ids, year):
     Generator yielding (series_id, DataFrame) for a batch.
     """
     for sid in series_ids:
-        yield sid, generate_ts_data(sid, year)
+        yield sid, generate_ts_data_fast(sid, year)
 
 
 if __name__ == "__main__":
