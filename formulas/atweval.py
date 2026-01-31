@@ -8,9 +8,9 @@ from typing import Awaitable, Callable, Coroutine, Dict, List, Protocol, Tuple, 
 
 import pandas as pd
 
-from formulas.core import Bool, Expr, ExprBool, ExprCall, ExprLit, ExprTimeSeries, Lit, TimeSeries, TimeWindow, Value, \
-    ExprStr, Str
-
+from formulas.core_type import TimeWindow
+from formulas.core_type.runtime.value import Lit, Str, Bool, TimeSeries, Value
+from formulas.core_type.ur.expr import ExprLit, ExprStr, ExprBool, ExprTimeSeries, ExprCall, Expr
 
 A = TypeVar("A")
 

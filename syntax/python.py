@@ -4,9 +4,10 @@ import functools
 from dataclasses import dataclass, field
 from typing import Sequence, Dict, TypeAlias, Protocol
 
+import formulas.core_type.ur.expr
 from aeval import aeval
 from formulas.atweval import execute
-from formulas.core import TimeWindow
+from formulas.core_type import TimeWindow
 from storage import aget_ts
 from sysfcts import sys_fct_registry
 from formulas import core as c
@@ -131,15 +132,15 @@ def v(name: str) -> ExprVar:
 def compile(e: Expr):
     match e:
         case ExprLit() as v:
-            return c.ExprLit(val=v.val)
+            return formulas.core.ur.expr.ExprLit(val=v.val)
         case ExprStr() as v:
-            return c.ExprStr(val=v.val)
+            return formulas.core.ur.expr.ExprStr(val=v.val)
         case ExprTimeSeries() as ts:
-            return c.ExprTimeSeries(series_id=ts.series_id)
+            return formulas.core.ur.expr.ExprTimeSeries(series_id=ts.series_id)
         case ExprCall() as call:
             compiled_args = [compile(a) for a in call.args]
-            return c.ExprCall(sys_fun=call.sys_fct.name,
-                              args=compiled_args)
+            return formulas.core.ur.expr.ExprCall(sys_fun=call.sys_fct.name,
+                                                  args=compiled_args)
         case UserCall():
             assert False
 

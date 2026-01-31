@@ -1,4 +1,4 @@
-from formulas.core import Lit, TimeSeries
+from formulas.core.runtime.value import Lit, TimeSeries
 
 sys_fct_registry = {}
 
