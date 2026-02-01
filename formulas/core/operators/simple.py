@@ -28,27 +28,29 @@ def op_add(ts1: NumericalTimeSeries, ts2: NumericalTimeSeries) -> NumericalTimeS
 
     Notes:
         Input ``df`` attributes may be either ``polars.DataFrame`` or
-        ``polars.LazyFrame``; lazy frames are collected before computation.
+        ``polars.LazyFrame``. Times are validated by materialization and
+        element-wise comparison.
     """
     df1 = ts1.df
     df2 = ts2.df
 
-    # materialize lazy frames if necessary
-    if isinstance(df1, pl.LazyFrame):
-        df1 = df1.collect()
-    if isinstance(df2, pl.LazyFrame):
-        df2 = df2.collect()
+    # Materialize for validation
+    df1_mat = df1.collect() if isinstance(df1, pl.LazyFrame) else df1
+    df2_mat = df2.collect() if isinstance(df2, pl.LazyFrame) else df2
 
-    if df1.height != df2.height:
+    if df1_mat.height != df2_mat.height:
         raise ValueError("Time series have different lengths")
 
-    times1 = df1.get_column("time")
-    times2 = df2.get_column("time")
-    # Use Polars intrinsic elementwise comparison for correctness/performance
+    times1 = df1_mat.get_column("time")
+    times2 = df2_mat.get_column("time")
+    # Use Polars intrinsic elementwise comparison
     if not (times1 == times2).all():
         raise ValueError("Time series times differ; expected identical time indices")
 
-    # elementwise addition of the value columns
-    result_df = pl.DataFrame({"time": df1.get_column("time"), "value": df1.get_column("value") + df2.get_column("value")})
+    # Compute result using elementwise addition
+    result_df = pl.DataFrame({
+        "time": df1_mat.get_column("time"),
+        "value": df1_mat.get_column("value") + df2_mat.get_column("value")
+    })
 
     return create_ts(TimeSeriesFloat64, result_df)

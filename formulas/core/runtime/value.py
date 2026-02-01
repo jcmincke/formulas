@@ -6,6 +6,8 @@ from typing import TypeAlias, TypeVar, ClassVar, Protocol, Type, cast, Generic
 
 import polars as pl
 import datetime as dt
+import pandera as pa
+from pandera.polars import DataFrameSchema, Column
 #from polars.type_aliases import Schema
 from typing import Optional, Dict
 
@@ -15,32 +17,39 @@ Schema = dict[str, pl.DataType]
 
 def validate_schema(
     df: pl.DataFrame,
-    schema: Schema,
+    schema: DataFrameSchema,
     *,
     allow_extra: bool = False,
 ) -> None:
-    for col, dtype in schema.items():
-        if col not in df.columns:
-            raise KeyError(f"Missing column {col}")
-        if df.schema[col] != dtype:
-            raise TypeError(
-                f"{col}: expected {dtype}, got {df.schema[col]}"
-            )
-
+    """Validate DataFrame against a pandera DataFrameSchema.
+    
+    Args:
+        df: Polars DataFrame to validate
+        schema: Pandera DataFrameSchema defining expected structure and constraints
+        allow_extra: If False, raise error on unexpected columns
+        
+    Raises:
+        pandera.SchemaError: If validation fails
+        TypeError: If unexpected columns exist and allow_extra is False
+    """
+    # Validate with pandera schema (includes dtype, nullable, uniqueness checks)
+    schema.validate(df, lazy=False)
+    
     if not allow_extra:
-        extra = set(df.columns) - schema.keys()
+        extra = set(df.columns) - set(schema.columns.keys())
         if extra:
             raise TypeError(f"Unexpected columns: {extra}")
 
 
-def copy_with_schema(df: pl.DataFrame, schema: dict[str, pl.DataType]) -> pl.DataFrame:
+def copy_with_schema(df: pl.DataFrame, schema: DataFrameSchema) -> pl.DataFrame:
     """
-    Return a new DataFrame with columns renamed and cast to schema types.
+    Return a new DataFrame with columns reordered and cast to schema types.
+    Uses name-based mapping to match df columns to schema.
     => copy = arrow level memory optimization
     """
     return df.select([
-        pl.col(old_name).alias(new_name).cast(dtype)
-        for old_name, new_name, dtype in zip(df.columns, schema.keys(), schema.values())
+        pl.col(col_name).cast(col.dtype)
+        for col_name, col in schema.columns.items()
     ]).rechunk()
 
 
@@ -67,13 +76,25 @@ class TimeSeriesFloat64:
     df: DFLike
 
     @classmethod
-    def get_schema(cls) -> Schema:
-
-        SCHEMA: dict[str, pl.DataType] = {
-            "time": pl.Datetime("us", time_zone="UTC"),
-            "value": cast(pl.DataType, pl.Float64),
-        }
-        return SCHEMA
+    def get_schema(cls) -> DataFrameSchema:
+        """Return pandera schema for Float64 time series.
+        
+        Constraints:
+        - time: Datetime("us", tz="UTC"), not null, unique
+        - value: Float64
+        """
+        return DataFrameSchema({
+            "time": Column(
+                pl.Datetime("us", time_zone="UTC"),
+                nullable=False,
+                unique=True,
+                description="Time index (UTC, microsecond precision, strictly increasing)"
+            ),
+            "value": Column(
+                pl.Float64,
+                description="Numeric values"
+            ),
+        })
 
     @classmethod
     def get_class(cls) -> Type["TimeSeriesFloat64"]:
@@ -85,24 +106,37 @@ class TimeSeriesBool:
     df: DFLike
 
     @classmethod
-    def get_schema(cls) -> Schema:
-
-        SCHEMA: dict[str, pl.DataType] = {
-            "time": pl.Datetime("us", time_zone="UTC"),
-            "value": cast(pl.DataType, pl.Boolean),
-        }
-        return SCHEMA
+    def get_schema(cls) -> DataFrameSchema:
+        """Return pandera schema for Boolean time series.
+        
+        Constraints:
+        - time: Datetime("us", tz="UTC"), not null, unique
+        - value: Boolean
+        """
+        return DataFrameSchema({
+            "time": Column(
+                pl.Datetime("us", time_zone="UTC"),
+                nullable=False,
+                unique=True,
+                description="Time index (UTC, microsecond precision, strictly increasing)"
+            ),
+            "value": Column(
+                pl.Boolean,
+                description="Boolean values"
+            ),
+        })
 
     @classmethod
     def get_class(cls) -> Type["TimeSeriesBool"]:
         return cls
 
+Value = Lit|Str|Bool|TimeSeriesFloat64|TimeSeriesBool
 
 TS = TypeVar("TS", TimeSeriesBool, TimeSeriesFloat64, covariant=True)
 
 
 class TimeSeriesClass(Protocol[TS]):
-    def get_schema(self) -> Schema: ...
+    def get_schema(self) -> DataFrameSchema: ...
     def get_class(self) -> Type[TS]: ...
 
 
@@ -111,12 +145,10 @@ def create_ts(p: TimeSeriesClass[TS],
               optimize_layout: bool=False
               ) -> TS:
         schema = p.get_schema()
-        validate_schema(df,schema )
-        df = df.select([pl.col(name).cast(dtype) for name, dtype in schema.items()])
+        validate_schema(df, schema)
+
         if optimize_layout:
             df = copy_with_schema(df, schema)
-        else:
-            df = df.select([pl.col(name).cast(dtype) for name, dtype in schema.items()])
 
         klass = p.get_class()
         obj = object.__new__(klass)
