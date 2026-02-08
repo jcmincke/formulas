@@ -45,3 +45,26 @@ class InMemorySysFctLib(SysFctLib):
             List of function IDs
         """
         return list(self._functions.keys())
+
+
+# Global singleton instance initialized with built-in operators
+_global_sys_fct_lib: SysFctLib | None = None
+
+
+def get_sys_fct_lib() -> SysFctLib:
+    """Get the global singleton system function library.
+    
+    Lazily initializes the library on first access with built-in operators.
+    
+    Returns:
+        The global SysFctLib singleton
+    """
+    global _global_sys_fct_lib
+    
+    if _global_sys_fct_lib is None:
+        _global_sys_fct_lib = InMemorySysFctLib()
+        # Initialize with operators from simple.py
+        from formulas.core.operators.simple import op_add
+        _global_sys_fct_lib.register("+", op_add)
+    
+    return _global_sys_fct_lib

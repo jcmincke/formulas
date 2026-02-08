@@ -2,6 +2,7 @@
 
 from formulas.core.runtime.value import TimeSeriesFloat64, create_ts
 import polars as pl
+from formulas.core.runtime.value import Lit
 
 NumericalTimeSeries = TimeSeriesFloat64
 
@@ -31,26 +32,60 @@ def op_add(ts1: NumericalTimeSeries, ts2: NumericalTimeSeries) -> NumericalTimeS
         ``polars.LazyFrame``. Times are validated by materialization and
         element-wise comparison.
     """
-    df1 = ts1.df
-    df2 = ts2.df
+    return op_add_helper(ts1, ts2)
 
-    # Materialize for validation
-    df1_mat = df1.collect() if isinstance(df1, pl.LazyFrame) else df1
-    df2_mat = df2.collect() if isinstance(df2, pl.LazyFrame) else df2
+def _materialize(df: pl.DataFrame | pl.LazyFrame) -> pl.DataFrame:
+    return df.collect() if isinstance(df, pl.LazyFrame) else df
 
-    if df1_mat.height != df2_mat.height:
+def _validate_same_time(df1: pl.DataFrame, df2: pl.DataFrame) -> None:
+    if df1.height != df2.height:
         raise ValueError("Time series have different lengths")
-
-    times1 = df1_mat.get_column("time")
-    times2 = df2_mat.get_column("time")
-    # Use Polars intrinsic elementwise comparison
+    times1 = df1.get_column("time")
+    times2 = df2.get_column("time")
     if not (times1 == times2).all():
         raise ValueError("Time series times differ; expected identical time indices")
 
-    # Compute result using elementwise addition
-    result_df = pl.DataFrame({
-        "time": df1_mat.get_column("time"),
-        "value": df1_mat.get_column("value") + df2_mat.get_column("value")
+def _add_dfs(df1: pl.DataFrame, df2: pl.DataFrame) -> pl.DataFrame:
+    return pl.DataFrame({
+        "time": df1.get_column("time"),
+        "value": df1.get_column("value") + df2.get_column("value"),
     })
 
-    return create_ts(TimeSeriesFloat64, result_df)
+def op_add_helper(a: NumericalTimeSeries | Lit, b: NumericalTimeSeries | Lit) -> NumericalTimeSeries | Lit:
+    """Add two operands which may be `TimeSeriesFloat64` or `Lit`.
+
+    Behavior:
+    - Lit + Lit -> Lit (numeric literal addition)
+    - TS + TS -> TimeSeriesFloat64 (elementwise)
+    - TS + Lit or Lit + TS -> TimeSeriesFloat64 (add constant to all values)
+    """
+    match a, b:
+        case Lit(val=va), Lit(val=vb):
+            return Lit(val=va + vb)
+
+        case TimeSeriesFloat64() as ts1, TimeSeriesFloat64() as ts2:
+            df1 = _materialize(ts1.df)
+            df2 = _materialize(ts2.df)
+            _validate_same_time(df1, df2)
+            result_df = _add_dfs(df1, df2)
+            return create_ts(TimeSeriesFloat64, result_df)
+
+        case TimeSeriesFloat64() as ts, Lit(val=lv):
+            df = _materialize(ts.df)
+            result_df = pl.DataFrame({
+                "time": df.get_column("time"),
+                "value": df.get_column("value") + lv,
+            })
+            return create_ts(TimeSeriesFloat64, result_df)
+
+        case Lit(val=lv), TimeSeriesFloat64() as ts:
+            df = _materialize(ts.df)
+            result_df = pl.DataFrame({
+                "time": df.get_column("time"),
+                "value": lv + df.get_column("value"),
+            })
+            return create_ts(TimeSeriesFloat64, result_df)
+
+        case _:
+            raise TypeError(f"Unsupported operand types for op_add: {type(a)}, {type(b)}")
+    
