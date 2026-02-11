@@ -3,7 +3,7 @@ import numpy as np
 
 import datetime as dt
 
-from formulas.core.runtime.df_stats import report_memory_layout
+from test.df_stats import report_memory_layout
 
 # Parameters
 n_rows = 10_000_000  # 10 million rows

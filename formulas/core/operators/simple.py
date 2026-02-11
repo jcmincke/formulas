@@ -1,13 +1,14 @@
 
 
-from formulas.core.runtime.value import TimeSeriesFloat64, create_ts
+from formulas.core.runtime.value import TimeSeriesFloat64, create_ts, Lit, Value
 import polars as pl
-from formulas.core.runtime.value import Lit
+import datetime
 
 NumericalTimeSeries = TimeSeriesFloat64
 
 
-def op_add(ts1: NumericalTimeSeries, ts2: NumericalTimeSeries) -> NumericalTimeSeries:
+def op_add(a: Value, b: Value) -> NumericalTimeSeries | Lit:
+
     """Elementwise add two ``TimeSeriesFloat64`` instances.
 
     Args:
@@ -32,7 +33,15 @@ def op_add(ts1: NumericalTimeSeries, ts2: NumericalTimeSeries) -> NumericalTimeS
         ``polars.LazyFrame``. Times are validated by materialization and
         element-wise comparison.
     """
-    return op_add_helper(ts1, ts2)
+    # Validate that both operands are NumericalTimeSeries or Lit
+    match a, b:
+        case (TimeSeriesFloat64() | Lit()), (TimeSeriesFloat64() | Lit()):
+            return op_add_helper(a, b)
+        case _:
+            raise TypeError(
+                f"op_add requires both operands to be TimeSeriesFloat64 or Lit, "
+                f"got {type(a).__name__} and {type(b).__name__}"
+            )
 
 def _materialize(df: pl.DataFrame | pl.LazyFrame) -> pl.DataFrame:
     return df.collect() if isinstance(df, pl.LazyFrame) else df
@@ -89,3 +98,4 @@ def op_add_helper(a: NumericalTimeSeries | Lit, b: NumericalTimeSeries | Lit) ->
         case _:
             raise TypeError(f"Unsupported operand types for op_add: {type(a)}, {type(b)}")
     
+

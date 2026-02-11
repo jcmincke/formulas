@@ -66,5 +66,10 @@ def get_sys_fct_lib() -> SysFctLib:
         # Initialize with operators from simple.py
         from formulas.core.operators.simple import op_add
         _global_sys_fct_lib.register("+", op_add)
-    
+
+        from formulas.core.operators.time import op_td_make
+        _global_sys_fct_lib.register("td", op_td_make)
+        
+
     return _global_sys_fct_lib
+

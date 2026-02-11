@@ -1,6 +1,6 @@
-from typing import Sequence, Dict, Any
-from formulas.core.type import Storage
-from formulas.core.runtime.value import TimeSeriesFloat64
+from typing import Sequence, Dict, Any, Tuple
+from formulas.core.type import Storage, TimeWindow
+from formulas.core.runtime.value import TimeSeriesFloat64, ts_in_tw
 
 
 class InMemoryStorage(Storage):
@@ -22,8 +22,9 @@ class InMemoryStorage(Storage):
             ts: TimeSeriesFloat64 object to store
         """
         self._store[ts_id] = ts
-    
-    def get_ts(self, ts_ids: Sequence[str]) -> Dict[str, TimeSeriesFloat64]:
+
+    def get_ts(self, ts_w_ids: Sequence[Tuple[str, TimeWindow]]) -> Dict[str, TimeSeriesFloat64]:
+
         """Retrieve time series by IDs.
         
         Args:
@@ -36,10 +37,12 @@ class InMemoryStorage(Storage):
             KeyError: If any requested ts_id is not found in storage
         """
         result = {}
-        for ts_id in ts_ids:
+        for ts_id, tw in ts_w_ids:
             if ts_id not in self._store:
                 raise KeyError(f"Time series '{ts_id}' not found in storage")
-            result[ts_id] = self._store[ts_id]
+            ts = self._store[ts_id]
+            filtered_ts = ts_in_tw(ts, tw)
+            result[ts_id] = filtered_ts
         return result
     
     def clear(self) -> None:

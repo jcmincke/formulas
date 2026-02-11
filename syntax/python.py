@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from typing import Sequence, Dict, TypeAlias, Protocol
+from datetime import timedelta
 
 import formulas.core.ur.expr
 
@@ -18,6 +19,10 @@ def st(v: str):
 def ts(series_id: str | int):
     """Create time series reference expression."""
     return ExprTimeSeries(series_id=str(series_id))
+
+
+def shift(e, td):
+    return ExprShift(shift=td, body=e)
 
 
 def lift(x) -> "Expr":
@@ -69,6 +74,28 @@ class ExprTimeSeries(StdOpProtocol):
 
 
 @dataclass(frozen=True)
+class ExprTimeDelta(StdOpProtocol):  # type: ignore [explicit-any]
+    delta: timedelta
+
+
+@dataclass(frozen=True)
+class ExprVar(StdOpProtocol):  # type: ignore [explicit-any]
+    name: str
+
+
+@dataclass(frozen=True)
+class ExprLet(StdOpProtocol):  # type: ignore [explicit-any]
+    bindings: Dict[str, "Expr"]  # variable_name -> expression
+    body: "Expr"  # expression using the bound variables
+
+
+@dataclass(frozen=True)
+class ExprShift(StdOpProtocol):  # type: ignore [explicit-any]
+    shift: "Expr"  # ExprTimeDelta or other time shift expression
+    body: "Expr"  # expression to shift in time
+
+
+@dataclass(frozen=True)
 class SysFct:
     name: str
 
@@ -83,12 +110,75 @@ class ExprCall(StdOpProtocol):
     kwargs: Dict[str, "Expr"] = field(default_factory=dict)
 
 
-Expr: TypeAlias = ExprLit | ExprStr | ExprBool | ExprTimeSeries | ExprCall
+Expr: TypeAlias = ExprLit | ExprStr | ExprBool | ExprTimeSeries | ExprTimeDelta | ExprCall | ExprLet | ExprShift | ExprVar
 
 
-def f(e: Expr):
+class _VarRef:
+    """Magic variable reference factory using attribute access.
+    
+    Example:
+        >>> let(x=lit(5), y=lit(10), in_=v.x + v.y)
+    """
+
+    def __getattr__(self, name: str) -> ExprVar:
+        if name.startswith("_"):
+            raise AttributeError(f"Cannot reference private variable '{name}'")
+        return ExprVar(name=name)
+
+
+local = _VarRef()
+"""Variable reference factory. Use local.name to create ExprVar("name")."""
+
+
+def let(**kwargs) -> ExprLet:
+    """Create a let expression with named variable bindings.
+
+    Usage:
+        let(x=lit(5), y=lit(10), in_=v("x") + v("y"))
+
+    Args:
+        **kwargs: Binding definitions (name=expr) plus required 'in_' keyword for body
+
+    Returns:
+        ExprLet: A let expression binding variables for use in body
+
+    Raises:
+        ValueError: If 'in_' is not provided or no bindings given
+
+    Note:
+        Use 'in_' instead of 'in' (which is a Python keyword) for the body expression.
+    """
+    if "in_" not in kwargs:
+        raise ValueError("let() requires 'in_=' keyword argument for body expression")
+    body = kwargs.pop("in_")
+    bindings = kwargs
+
+    if not bindings:
+        raise ValueError("let() requires at least one binding")
+
+    return ExprLet(bindings=bindings, body=body)
+
+
+def f(e: Expr) -> Expr:
     return SysFct("force")(lift(e))
 
+def td(
+    days: Expr = ExprLit(0),
+    seconds: Expr = ExprLit(0),
+    microseconds: Expr = ExprLit(0),
+    milliseconds: Expr = ExprLit(0),
+    minutes: Expr = ExprLit(0),
+    hours: Expr = ExprLit(0),
+    weeks: Expr = ExprLit(0),
+    ) -> Expr:
+    return SysFct("td")(days=lift(days),
+                        seconds=lift(seconds),
+                        microseconds=lift(microseconds),
+                        milliseconds=lift(milliseconds),
+                        minutes=lift(minutes),
+                        hours=lift(hours),
+                        weeks=lift(weeks),
+                        )
 
 def compile(e: Expr) -> formulas.core.ur.expr.Expr:
     """Compile a syntax `Expr` into the universal representation (UR) Expr."""
@@ -105,6 +195,9 @@ def compile(e: Expr) -> formulas.core.ur.expr.Expr:
         case ExprTimeSeries(series_id=series_id):
             return formulas.core.ur.expr.ExprTimeSeries(series_id=series_id)
 
+        case ExprTimeDelta(delta=delta):
+            return formulas.core.ur.expr.ExprTimeDelta(delta=delta)
+
         case ExprCall(sys_fct=sys_fct, args=args, kwargs=kwargs):
             compiled_args = [compile(arg) for arg in args]
             compiled_kwargs = {k: compile(v) for k, v in kwargs.items()}
@@ -113,6 +206,25 @@ def compile(e: Expr) -> formulas.core.ur.expr.Expr:
                 args=compiled_args,
                 kwargs=compiled_kwargs,
             )
+
+        case ExprLet(bindings=bindings, body=body):
+            compiled_bindings = {k: compile(v) for k, v in bindings.items()}
+            compiled_body = compile(body)
+            return formulas.core.ur.expr.ExprLet(
+                bindings=compiled_bindings,
+                body=compiled_body,
+            )
+
+        case ExprShift(shift=shift_expr, body=body):
+            compiled_shift = compile(shift_expr)
+            compiled_body = compile(body)
+            return formulas.core.ur.expr.ExprShift(
+                shift=compiled_shift,
+                body=compiled_body,
+            )
+
+        case ExprVar(name=name):
+            return formulas.core.ur.expr.ExprVar(name=name)
 
         case _:
             raise ValueError(f"Unknown expression type: {type(e)}")
