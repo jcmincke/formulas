@@ -7,7 +7,7 @@ from formulas.core.type import Interpreter, TimeWindow
 from formulas.evaluators.basic import BasicInterpreter
 from formulas.impl.in_memory_storage import InMemoryStorage
 from formulas.impl.sys_lib import get_sys_fct_lib
-from syntax.python import lit, compile, let, local, ts, td, shift
+from syntax.python import lit, compile, let, local, ts, timedelta, shift
 
 import sys
 print(sys.getrecursionlimit())
@@ -40,7 +40,7 @@ def run():
 
     e_2 = let(x=e_1, y=e_1 + 2, in_=let(x=lit(8), in_=local.x + local.y))
     e = e_2
-    td1 = td(days=1)
+    td1 = timedelta(days=1)
     e_1 = ts("ts_1n")
     e = shift(e_1, td1)
     c_e = compile(e)

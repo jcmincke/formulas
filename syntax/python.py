@@ -162,7 +162,7 @@ def let(**kwargs) -> ExprLet:
 def f(e: Expr) -> Expr:
     return SysFct("force")(lift(e))
 
-def td(
+def timedelta(
     days: Expr = ExprLit(0),
     seconds: Expr = ExprLit(0),
     microseconds: Expr = ExprLit(0),
@@ -171,7 +171,7 @@ def td(
     hours: Expr = ExprLit(0),
     weeks: Expr = ExprLit(0),
     ) -> Expr:
-    return SysFct("td")(days=lift(days),
+    return SysFct("timedelta")(days=lift(days),
                         seconds=lift(seconds),
                         microseconds=lift(microseconds),
                         milliseconds=lift(milliseconds),

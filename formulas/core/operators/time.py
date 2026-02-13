@@ -3,11 +3,12 @@ import datetime
 from formulas.core.runtime.value import Value, TimeDelta, Lit
 
 
-def op_td_make(
+def op_make_timedelta(
     days: Value,
     seconds: Value,
     microseconds: Value,
     milliseconds: Value,
+
     minutes: Value,
     hours: Value,
     weeks: Value,
@@ -35,9 +36,9 @@ def op_td_make(
             case Lit(val=v) if isinstance(v, int):
                 return v
             case Lit(val=v):
-                raise ValueError(f"{name} must be Lit with int, got Lit({type(v).__name__}: {v})")
+                raise ValueError(f"{name} must be an int, got Lit({type(v).__name__}: {v})")
             case _:
-                raise TypeError(f"{name} must be Lit, got {type(val).__name__}")
+                raise TypeError(f"{name} must be an int, got {type(val).__name__}")
 
     return TimeDelta(delta=datetime.timedelta(
         days=extract_int(days, "days"),
