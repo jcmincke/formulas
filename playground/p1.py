@@ -2,10 +2,10 @@
 import datetime as dt
 import polars as pl
 
-from formulas.core.runtime.value import create_ts, TimeSeriesClass, TimeSeriesFloat64, TimeSeriesClassFloat64
-from formulas.core.type import Interpreter, TimeWindow
+from formulas.core.runtime.value import create_ts, TimeSeriesClassFloat64
+from formulas.core.type import TimeWindow
 from formulas.evaluators.basic import BasicInterpreter
-from formulas.impl.in_memory_storage import InMemoryStorage
+from formulas.impl.storage.memory.storage import InMemoryStorage
 from formulas.impl.sys_lib import get_sys_fct_lib
 from syntax.python import lit, compile, let, local, ts, timedelta, shift
 

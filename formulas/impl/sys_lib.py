@@ -67,8 +67,8 @@ def get_sys_fct_lib() -> SysFctLib:
         from formulas.core.operators.simple import op_add
         _global_sys_fct_lib.register("+", op_add)
 
-        from formulas.core.operators.time import op_td_make
-        _global_sys_fct_lib.register("timedelta", op_td_make)
+        from formulas.core.operators.time import op_make_timedelta
+        _global_sys_fct_lib.register("timedelta", op_make_timedelta)
         
 
     return _global_sys_fct_lib
