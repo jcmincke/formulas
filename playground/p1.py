@@ -9,7 +9,7 @@ from formulas.evaluators.basic import BasicInterpreter
 from formulas.impl.storage.local_db.parquet_storage import ParquetStorage
 from formulas.impl.storage.memory.storage import InMemoryStorage
 from formulas.impl.sys_lib import get_sys_fct_lib
-from syntax.python import lit, compile, let, local, ts, timedelta, shift, f_add
+from syntax.python import lit, compile, let, local, ts, timedelta, shift, f_add, f_sub
 import sys
 import os
 print(os.getcwd())
@@ -46,7 +46,7 @@ def run():
     e_1 = (1) + lit(2) + 8  # = 11
     #e = (1) + lit(2) + 8
 
-    e_2 = let(x=e_1, y=e_1 + 2, in_=let(x=lit(8), in_=local.x + local.y))
+    e_2 = let(x=e_1, y=e_1 + 2, in_=let(x=lit(8), in_=local.x_ + local.y_))
     e = e_2
     td10 = timedelta(days=10)
     td5 = timedelta(days=5)
@@ -56,7 +56,7 @@ def run():
     e_3 = (shift(e_1, td5))
 
     e = e_2-e_3
-    e = f_add(2, 3)
+    e = f_sub(b=3,a=2, )
     c_e = compile(e)
 
     print(c_e)

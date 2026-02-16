@@ -102,10 +102,11 @@ class BasicInterpreter(Interpreter):
                 # Call the function with evaluated arguments
                 return fct(*evaluated_args, **evaluated_kwargs)
 
-            case ExprFctCall(fct_name=fct_name, args=args):
+            case ExprFctCall(fct_name=fct_name, kwargs=kwargs):
                 fct = self.fct_lib.get_fct(fct_name)
 
-                bindings = {n: v for n, v in zip(fct.args, args)}
+
+                bindings = kwargs
                 let_expr = ExprLet(bindings=bindings, body=fct.body)
                 return self.do_eval(let_expr, tw, env)
 

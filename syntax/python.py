@@ -1,3 +1,4 @@
+
 from dataclasses import dataclass, field
 from typing import Sequence, Dict, TypeAlias, Protocol
 from datetime import timedelta
@@ -117,7 +118,7 @@ class Fct:
 @dataclass(frozen=True)
 class ExprCall(StdOpProtocol):
     fct: SysFct|Fct
-    args: Sequence["Expr"]
+    args: Sequence["Expr"] = field(default_factory=list)
     kwargs: Dict[str, "Expr"] = field(default_factory=dict)
 
 
@@ -135,8 +136,11 @@ class _VarRef:
     def __getattr__(self, name: str) -> ExprVar:
         if name.startswith("_"):
             raise AttributeError(f"Cannot reference private variable '{name}'")
-        return ExprVar(name=name)
-
+        if not name.endswith("_"):
+            raise AttributeError(f"Illegal local variable '{name}'")
+        v = ExprVar(name=name)
+        setattr(self, name, v)
+        return v
 
 local = _VarRef()
 """Variable reference factory. Use local.name to create ExprVar("name")."""
@@ -225,7 +229,7 @@ def compile(e: Expr) -> formulas.core.ur.expr.Expr:
             return formulas.core.ur.expr.ExprFctCall(
                 fct_name=name,
                 args=compiled_args,
-                #kwargs=compiled_kwargs,
+                kwargs=compiled_kwargs,
             )
 
         case ExprLet(bindings=bindings, body=body):
@@ -250,5 +254,8 @@ def compile(e: Expr) -> formulas.core.ur.expr.Expr:
         case _:
             raise ValueError(f"Unknown expression type: {type(e)}")
 
-def f_add(a, b):
-    return ExprCall(Fct(name="f_add"), args=[lift(a), lift(b)])
+def f_add(**kwargs):
+    return ExprCall(Fct(name="f_add"), kwargs={f"{n}_":lift(v) for n,v in kwargs.items()})
+
+def f_sub(**kwargs):
+    return ExprCall(Fct(name="f_sub"), kwargs={f"{n}_":lift(v) for n,v in kwargs.items()})

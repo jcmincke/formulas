@@ -1,7 +1,6 @@
 from typing import Any, Dict, Callable
 
 from formulas.core.type import SysFctLib
-from syntax.functions import f_add
 from syntax.python import Expr
 
 
@@ -98,7 +97,10 @@ def get_sys_fct_lib() -> SysFctLib:
         _global_sys_fct_lib.register_sys_fct("timedelta", op_make_timedelta)
 
         # register non sys function
+        from syntax.functions import f_add
         _global_sys_fct_lib.register_fct("f_add", f_add())
+        from syntax.functions import f_sub
+        _global_sys_fct_lib.register_fct("f_sub", f_sub())
 
 
     return _global_sys_fct_lib

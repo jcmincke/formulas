@@ -6,7 +6,7 @@ independent of execution engine and concrete human readable syntax
 from typing import Sequence, Dict, TypeAlias, List
 from datetime import timedelta
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 
 class ExprLit(BaseModel):  # type: ignore [explicit-any]
@@ -28,6 +28,12 @@ class ExprTimeSeries(BaseModel):  # type: ignore [explicit-any]
 class ExprVar(BaseModel):  # type: ignore [explicit-any]
     name: str
 
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, v: str) -> str:
+        if not (v.isidentifier() & v.endswith("_")):
+            raise ValueError(f"Invalid variable name: {v}")
+        return v
 
 class ExprLet(BaseModel):  # type: ignore [explicit-any]
     bindings: Dict[str, "Expr"]  # variable_name -> expression
@@ -42,8 +48,8 @@ class ExprSysCall(BaseModel):  # type: ignore [explicit-any]
 
 class ExprFctCall(BaseModel):  # type: ignore [explicit-any]
     fct_name: str
-    args: Sequence["Expr"]
-    #kwargs: Dict[str, "Expr"] = dict()
+    #args: Sequence["Expr"]
+    kwargs: Dict[str, "Expr"] = dict()
 
 
 class ExprTimeDelta(BaseModel):  # type: ignore [explicit-any]
