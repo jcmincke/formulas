@@ -4,12 +4,14 @@ import datetime as dt
 
 from abc import abstractmethod, ABC
 from dataclasses import dataclass
-from typing import TypeAlias, TypeVar, ClassVar, Protocol, Type, cast, Generic, TYPE_CHECKING
+from typing import TypeAlias, TypeVar, ClassVar, Protocol, Type, cast, Generic, TYPE_CHECKING, Sequence
 
 import polars as pl
 import datetime as dt
 import pandera as pa
 from pandera.polars import DataFrameSchema, Column
+
+from formulas.core.ur.expr import Expr
 
 if TYPE_CHECKING:
     from formulas.core.type import TimeWindow
@@ -24,7 +26,7 @@ def validate_schema(
     df: pl.DataFrame,
     schema: DataFrameSchema,
     *,
-    allow_extra: bool = False,
+    allow_extra: bool = True,
 ) -> None:
     """Validate DataFrame against a pandera DataFrameSchema.
     
@@ -39,12 +41,11 @@ def validate_schema(
     """
     # Validate with pandera schema (includes dtype, nullable, uniqueness checks)
     schema.validate(df, lazy=False)
-    
+
     if not allow_extra:
         extra = set(df.columns) - set(schema.columns.keys())
         if extra:
             raise TypeError(f"Unexpected columns: {extra}")
-
 
 def copy_with_schema(df: pl.DataFrame, schema: DataFrameSchema) -> pl.DataFrame:
     """
@@ -76,6 +77,12 @@ class Bool:
 @dataclass
 class TimeDelta:
     delta: dt.timedelta
+
+
+@dataclass
+class Fct:
+    args: Sequence[str]
+    body: Expr  # expression using the bound variables
 
 
 DFLike = pl.DataFrame | pl.LazyFrame
@@ -241,7 +248,7 @@ if __name__ == "__main__":
         #schema=SCHEMA,  # 👈 forces exact dtypes
     )
 
-    ts = create_ts(TimeSeriesFloat64, df)
+    ts = create_ts(TimeSeriesClassFloat64, df)
     #ts1 = create_ts(TimeSeriesBool, df)
 
 

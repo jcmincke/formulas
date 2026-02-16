@@ -3,7 +3,7 @@
 Universal representation
 independent of execution engine and concrete human readable syntax
 """
-from typing import Sequence, Dict, TypeAlias
+from typing import Sequence, Dict, TypeAlias, List
 from datetime import timedelta
 
 from pydantic import BaseModel
@@ -29,15 +29,21 @@ class ExprVar(BaseModel):  # type: ignore [explicit-any]
     name: str
 
 
-class ExprCall(BaseModel):  # type: ignore [explicit-any]
-    sys_fun: str
+class ExprLet(BaseModel):  # type: ignore [explicit-any]
+    bindings: Dict[str, "Expr"]  # variable_name -> expression
+    body: "Expr"  # expression using the bound variables
+
+
+class ExprSysCall(BaseModel):  # type: ignore [explicit-any]
+    sys_fct_name: str
     args: Sequence["Expr"]
     kwargs: Dict[str, "Expr"] = dict()
 
 
-class ExprLet(BaseModel):  # type: ignore [explicit-any]
-    bindings: Dict[str, "Expr"]  # variable_name -> expression
-    body: "Expr"  # expression using the bound variables
+class ExprFctCall(BaseModel):  # type: ignore [explicit-any]
+    fct_name: str
+    args: Sequence["Expr"]
+    #kwargs: Dict[str, "Expr"] = dict()
 
 
 class ExprTimeDelta(BaseModel):  # type: ignore [explicit-any]
@@ -54,7 +60,10 @@ class ExprShift(BaseModel):  # type: ignore [explicit-any]
 
 
 
-Expr: TypeAlias = ExprLit | ExprStr | ExprBool | ExprTimeSeries | ExprVar | ExprCall | ExprLet | ExprTimeDelta | ExprShift
+Expr: TypeAlias = (ExprLit | ExprStr | ExprBool | ExprTimeSeries
+                   | ExprVar | ExprSysCall | ExprLet | ExprTimeDelta | ExprShift
+                   | ExprFctCall | ExprSysCall
+                   )
 
 
 def substitute_vars(expr: Expr, bindings: dict[str, Expr]) -> Expr:
@@ -84,11 +93,11 @@ def substitute_vars(expr: Expr, bindings: dict[str, Expr]) -> Expr:
             # Recursively substitute in the bound expression too
             return substitute_vars(bindings[name], bindings)
 
-        case ExprCall(sys_fun=sys_fun, args=args, kwargs=kwargs):
+        case ExprSysCall(sys_fct_name=sys_fun, args=args, kwargs=kwargs):
             # Substitute in arguments and keyword arguments
             new_args = [substitute_vars(arg, bindings) for arg in args]
             new_kwargs = {k: substitute_vars(v, bindings) for k, v in kwargs.items()}
-            return ExprCall(sys_fun=sys_fun, args=new_args, kwargs=new_kwargs)
+            return ExprSysCall(sys_fun=sys_fun, args=new_args, kwargs=new_kwargs)
 
         case ExprLet(bindings=let_bindings, body=body):
             # Substitute in bindings (accumulating scope as we go)

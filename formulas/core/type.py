@@ -22,7 +22,9 @@ P = ParamSpec("P")
 
 class SysFctLib(Protocol):
 
-    def get_fct(self, fct_id: str) -> Callable[P, Value]: ...
+    def get_sys_fct(self, fct_id: str) -> Callable[P, Value]: ...
+
+    def get_fct(self, fct_id: str) -> Callable[P, Expr]: ...
 
 
 class Interpreter(Protocol):

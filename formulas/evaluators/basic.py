@@ -6,7 +6,7 @@ Evaluates Expr trees by:
 3. Looking up and calling system functions from the function library
 4. Handling variable bindings via let expressions
 """
-
+from itertools import starmap
 from typing import Any, Dict
 
 from formulas.core.ur.expr import (
@@ -16,10 +16,11 @@ from formulas.core.ur.expr import (
     ExprBool,
     ExprTimeSeries,
     ExprTimeDelta,
-    ExprCall,
+    ExprSysCall,
     ExprVar,
     ExprLet,
     ExprShift,
+    ExprFctCall,
 )
 from formulas.core.runtime.value import Lit, Str, Bool, TimeDelta, Value, TimeSeriesFloat64, shift_ts
 from formulas.core.runtime.value import create_ts
@@ -72,7 +73,7 @@ class BasicInterpreter(Interpreter):
             
             case ExprBool(tf=tf):
                 return Bool(tf=tf)
-            
+
             case ExprTimeSeries(series_id=series_id):
                 # Fetch time series from storage
                 ts_dict = self.storage.get_ts([(series_id, tw)])
@@ -87,10 +88,10 @@ class BasicInterpreter(Interpreter):
                 if name not in env:
                     raise KeyError(f"Variable '{name}' not found in environment")
                 return env[name]
-            
-            case ExprCall(sys_fun=sys_fun, args=args, kwargs=kwargs):
+
+            case ExprSysCall(sys_fct_name=sys_fun, args=args, kwargs=kwargs):
                 # Look up function
-                fct = self.fct_lib.get_fct(sys_fun)
+                fct = self.fct_lib.get_sys_fct(sys_fun)
                 
                 # Recursively evaluate positional arguments
                 evaluated_args = [self.do_eval(arg, tw, env) for arg in args]
@@ -100,7 +101,14 @@ class BasicInterpreter(Interpreter):
                 
                 # Call the function with evaluated arguments
                 return fct(*evaluated_args, **evaluated_kwargs)
-            
+
+            case ExprFctCall(fct_name=fct_name, args=args):
+                fct = self.fct_lib.get_fct(fct_name)
+
+                bindings = {n: v for n, v in zip(fct.args, args)}
+                let_expr = ExprLet(bindings=bindings, body=fct.body)
+                return self.do_eval(let_expr, tw, env)
+
             case ExprLet(bindings=bindings, body=body):
                 # Create new environment extending current one
                 new_env = env.copy()

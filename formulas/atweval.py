@@ -351,7 +351,7 @@ def aeval(
                         #    print("storing ref ", the_ref.fct)
                         #    the_ref.val = ax
                         #    return k(ax)
-                        k_or_cps = sys_fct_registry[call.sys_fun](k, aeval_one, tw, *call.args)
+                        k_or_cps = sys_fct_registry[call.sys_fct_name](k, aeval_one, tw, *call.args)
                         #print("==== ", type(k_or_cps), " ====")
                         #reveal_type(k_or_cps)
                         #the_cache.cache(call, tw, k_or_cps)

@@ -52,6 +52,9 @@ class StdOpProtocol(Protocol):
     def __radd__(self, other):
         return SysFct("+")(lift(other), self)
 
+    def __sub__(self, other):
+        return SysFct("-")(self, lift(other))
+
 
 @dataclass(frozen=True)
 class ExprLit(StdOpProtocol):
@@ -100,14 +103,23 @@ class SysFct:
     name: str
 
     def __call__(self, *args, **kwargs):
-        return ExprCall(sys_fct=self, args=args, kwargs=kwargs)
+        return ExprCall(fct=self, args=args, kwargs=kwargs)
+
+
+@dataclass(frozen=True)
+class Fct:
+    name: str
+
+    def __call__(self, *args, **kwargs):
+        return ExprCall(fct=self, args=args)
 
 
 @dataclass(frozen=True)
 class ExprCall(StdOpProtocol):
-    sys_fct: SysFct
+    fct: SysFct|Fct
     args: Sequence["Expr"]
     kwargs: Dict[str, "Expr"] = field(default_factory=dict)
+
 
 
 Expr: TypeAlias = ExprLit | ExprStr | ExprBool | ExprTimeSeries | ExprTimeDelta | ExprCall | ExprLet | ExprShift | ExprVar
@@ -198,13 +210,22 @@ def compile(e: Expr) -> formulas.core.ur.expr.Expr:
         case ExprTimeDelta(delta=delta):
             return formulas.core.ur.expr.ExprTimeDelta(delta=delta)
 
-        case ExprCall(sys_fct=sys_fct, args=args, kwargs=kwargs):
+        case ExprCall(SysFct(name=name), args=args, kwargs=kwargs):
             compiled_args = [compile(arg) for arg in args]
             compiled_kwargs = {k: compile(v) for k, v in kwargs.items()}
-            return formulas.core.ur.expr.ExprCall(
-                sys_fun=sys_fct.name,
+            return formulas.core.ur.expr.ExprSysCall(
+                sys_fct_name=name,
                 args=compiled_args,
                 kwargs=compiled_kwargs,
+            )
+
+        case ExprCall(Fct(name=name), args=args, kwargs=kwargs):
+            compiled_args = [compile(arg) for arg in args]
+            compiled_kwargs = {k: compile(v) for k, v in kwargs.items()}
+            return formulas.core.ur.expr.ExprFctCall(
+                fct_name=name,
+                args=compiled_args,
+                #kwargs=compiled_kwargs,
             )
 
         case ExprLet(bindings=bindings, body=body):
@@ -228,3 +249,6 @@ def compile(e: Expr) -> formulas.core.ur.expr.Expr:
 
         case _:
             raise ValueError(f"Unknown expression type: {type(e)}")
+
+def f_add(a, b):
+    return ExprCall(Fct(name="f_add"), args=[lift(a), lift(b)])

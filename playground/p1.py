@@ -2,15 +2,19 @@
 import datetime as dt
 import polars as pl
 
+
 from formulas.core.runtime.value import create_ts, TimeSeriesClassFloat64
 from formulas.core.type import TimeWindow
 from formulas.evaluators.basic import BasicInterpreter
+from formulas.impl.storage.local_db.parquet_storage import ParquetStorage
 from formulas.impl.storage.memory.storage import InMemoryStorage
 from formulas.impl.sys_lib import get_sys_fct_lib
-from syntax.python import lit, compile, let, local, ts, timedelta, shift
-
+from syntax.python import lit, compile, let, local, ts, timedelta, shift, f_add
 import sys
+import os
+print(os.getcwd())
 print(sys.getrecursionlimit())
+
 
 sys.setrecursionlimit(40000)
 
@@ -18,13 +22,17 @@ sys.setrecursionlimit(40000)
 n_days = 700
 first_date = dt.datetime(2025, 1, 1, tzinfo=dt.UTC)
 datetimes = [first_date + dt.timedelta(days=n) for n in range(n_days+1)]
-df = pl.DataFrame({"time": datetimes, "value": map(float, range(n_days+1))})
+df = pl.DataFrame({"ts_id": "ts_1n", "time": datetimes, "value": map(float, range(n_days+1))})
 
-ts1 = create_ts(TimeSeriesClassFloat64, df)
+parquet_file = "./data/storage.parquet"
+df.write_parquet(parquet_file)
 
-storage = InMemoryStorage()
+#ts1 = create_ts(TimeSeriesClassFloat64, df)
 
-storage.put("ts_1n", ts1)
+
+
+storage = ParquetStorage(parquet_file)
+
 
 
 # create some TS
@@ -40,9 +48,15 @@ def run():
 
     e_2 = let(x=e_1, y=e_1 + 2, in_=let(x=lit(8), in_=local.x + local.y))
     e = e_2
-    td1 = timedelta(days=1)
+    td10 = timedelta(days=10)
+    td5 = timedelta(days=5)
     e_1 = ts("ts_1n")
-    e = shift(e_1, td1)
+    e_2 = shift(e_1, td10)
+    #e_3 = shift(shift(e_1, td5), td5)
+    e_3 = (shift(e_1, td5))
+
+    e = e_2-e_3
+    e = f_add(2, 3)
     c_e = compile(e)
 
     print(c_e)
