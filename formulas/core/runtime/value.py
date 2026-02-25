@@ -189,7 +189,7 @@ def create_ts(p: TimeSeriesClass[TS],
 
 def shift_ts(val: Value, td: dt.timedelta) -> Value:
 
-    def shift_df(df: pl.DataFrame) -> pl.DataFrame:
+    def shift_df(df: pl.DataFrame|pl.LazyFrame) -> pl.DataFrame:
         df = df.collect() if isinstance(df, pl.LazyFrame) else df
         times = df.get_column("time").to_list()
         values = df.get_column("value").to_list()
@@ -216,7 +216,7 @@ def ts_in_tw(val: Value, tw: 'TimeWindow') -> Value:
     Returns:
         Filtered time series (or original value if not a time series)
     """
-    def filter_df(df: pl.DataFrame) -> pl.DataFrame:
+    def filter_df(df: pl.DataFrame|pl.LazyFrame) -> pl.DataFrame:
         df = df.collect() if isinstance(df, pl.LazyFrame) else df
         # Keep only rows where time is within [tw.start_time, tw.end_time]
         times = df.get_column("time")

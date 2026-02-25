@@ -7,7 +7,7 @@ Evaluates Expr trees by:
 4. Handling variable bindings via let expressions
 """
 from itertools import starmap
-from typing import Any, Dict
+from typing import Any, Dict, Callable
 
 from formulas.core.ur.expr import (
     Expr,
@@ -20,11 +20,11 @@ from formulas.core.ur.expr import (
     ExprVar,
     ExprLet,
     ExprShift,
-    ExprFctCall,
+    ExprFctCall, substitute_vars,
 )
 from formulas.core.runtime.value import Lit, Str, Bool, TimeDelta, Value, TimeSeriesFloat64, shift_ts
 from formulas.core.runtime.value import create_ts
-from formulas.core.type import Storage, SysFctLib, Interpreter, TimeWindow
+from formulas.core.type import Storage, SysFctLib, Interpreter, TimeWindow, P
 
 
 class BasicInterpreter(Interpreter):
@@ -48,15 +48,15 @@ class BasicInterpreter(Interpreter):
         self.fct_lib = fct_lib
 
     def eval(self, expr: Expr, tw: TimeWindow) -> Value:
-        return self.do_eval(expr, tw, env=dict())
+        canonical_expr = substitute_vars(expr)
+        return self.do_eval(canonical_expr, tw)
 
-    def do_eval(self, expr: Expr, tw: TimeWindow, env: Dict[str, Any]) -> Value:
+    def do_eval(self, expr: Expr, tw: TimeWindow) -> Value:
         """Evaluate a universal representation expression.
         
         Args:
             expr: An Expr instance
-            env: Optional environment dict for variable bindings
-            
+
         Returns:
             The evaluated concrete value (Lit, Str, Bool, TimeSeriesFloat64, etc.)
             
@@ -82,48 +82,30 @@ class BasicInterpreter(Interpreter):
             case ExprTimeDelta(delta=delta):
                 # Return TimeDelta value wrapping the timedelta
                 return TimeDelta(delta=delta)
-            
-            case ExprVar(name=name):
-                # Look up variable in environment
-                if name not in env:
-                    raise KeyError(f"Variable '{name}' not found in environment")
-                return env[name]
 
             case ExprSysCall(sys_fct_name=sys_fun, args=args, kwargs=kwargs):
                 # Look up function
-                fct = self.fct_lib.get_sys_fct(sys_fun)
+                sfct: Callable[..., Value] = self.fct_lib.get_sys_fct(sys_fun)  # type: ignore  [explicit-any]
                 
                 # Recursively evaluate positional arguments
-                evaluated_args = [self.do_eval(arg, tw, env) for arg in args]
+                evaluated_args = [self.do_eval(arg, tw) for arg in args]
                 
                 # Recursively evaluate keyword arguments
-                evaluated_kwargs = {k: self.do_eval(v, tw, env) for k, v in kwargs.items()}
+                evaluated_kwargs = {k: self.do_eval(v, tw) for k, v in kwargs.items()}
                 
                 # Call the function with evaluated arguments
-                return fct(*evaluated_args, **evaluated_kwargs)
+                return sfct(*evaluated_args, **evaluated_kwargs)
 
             case ExprFctCall(fct_name=fct_name, kwargs=kwargs):
-                fct = self.fct_lib.get_fct(fct_name)
-
-
+                ufct = self.fct_lib.get_fct(fct_name)
                 bindings = kwargs
-                let_expr = ExprLet(bindings=bindings, body=fct.body)
-                return self.do_eval(let_expr, tw, env)
+                canonical_expr = substitute_vars(ufct.body, bindings)
+                #let_expr = ExprLet(bindings=bindings, body=ufct.body)
+                return self.do_eval(canonical_expr, tw)
 
-            case ExprLet(bindings=bindings, body=body):
-                # Create new environment extending current one
-                new_env = env.copy()
-                
-                # Evaluate and bind each variable
-                for var_name, var_expr in bindings.items():
-                    new_env[var_name] = self.do_eval(var_expr, tw, new_env)
-                
-                # Evaluate body in extended environment
-                return self.do_eval(body, tw, new_env)
-            
             case ExprShift(shift=shift_expr, body=body):
                 # Evaluate the shift amount and ensure it's a TimeDelta
-                shift_val = self.do_eval(shift_expr, tw, env)
+                shift_val = self.do_eval(shift_expr, tw)
 
                 match shift_val:
                     case TimeDelta(delta=td):
@@ -136,7 +118,7 @@ class BasicInterpreter(Interpreter):
                                     end_time=tw.end_time + td)
 
                 # Evaluate the body expression in the shifted time window
-                body_val = self.do_eval(body, new_tw, env)
+                body_val = self.do_eval(body, new_tw)
 
                 shifted_body_val = shift_ts(body_val, -td)
 
@@ -146,3 +128,23 @@ class BasicInterpreter(Interpreter):
             case _:
                 raise TypeError(f"Unknown expression type: {type(expr)}")
 
+
+"""
+            case ExprVar(name=name):
+                # Look up variable in environment
+                if name not in env:
+                    raise KeyError(f"Variable '{name}' not found in environment")
+                return env[name]
+
+
+            case ExprLet(bindings=bindings, body=body):
+                # Create new environment extending current one
+                new_env = env.copy()
+                
+                # Evaluate and bind each variable
+                for var_name, var_expr in bindings.items():
+                    new_env[var_name] = self.do_eval(var_expr, tw, new_env)
+                
+                # Evaluate body in extended environment
+                return self.do_eval(body, tw, new_env)
+"""

@@ -1,5 +1,6 @@
 from typing import Any, Dict, Callable
 
+from formulas.core.runtime.value import Fct
 from formulas.core.type import SysFctLib
 from syntax.python import Expr
 
@@ -14,7 +15,7 @@ class InMemorySysFctLib(SysFctLib):
     def __init__(self):
         """Initialize empty function library."""
         self._sys_functions: Dict[str, Callable] = {}
-        self._functions: Dict[str, Expr] = {}
+        self._functions: Dict[str, Fct] = {}
 
     def register_sys_fct(self, fct_id: str, fct: Callable) -> None:
         """Register a function in the library.
@@ -44,7 +45,7 @@ class InMemorySysFctLib(SysFctLib):
             raise KeyError(f"Function '{fct_id}' not found in library")
         return self._sys_functions[fct_id]
 
-    def get_fct(self, fct_id: str) -> Callable:
+    def get_fct(self, fct_id: str) -> Fct:
         """Retrieve a function by ID.
 
         Args:

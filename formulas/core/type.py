@@ -4,7 +4,7 @@ import datetime as dt
 import polars as pl
 from pydantic import BaseModel
 
-from formulas.core.runtime.value import TimeSeriesFloat64, Value
+from formulas.core.runtime.value import TimeSeriesFloat64, Value, Fct
 from formulas.core.ur.expr import Expr
 
 
@@ -24,7 +24,7 @@ class SysFctLib(Protocol):
 
     def get_sys_fct(self, fct_id: str) -> Callable[P, Value]: ...
 
-    def get_fct(self, fct_id: str) -> Callable[P, Expr]: ...
+    def get_fct(self, fct_id: str) -> Fct: ...
 
 
 class Interpreter(Protocol):
